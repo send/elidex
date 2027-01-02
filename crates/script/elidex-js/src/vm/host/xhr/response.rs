@@ -53,6 +53,7 @@ pub(super) fn get(
     let m = &row.machine;
     let r = m.response();
     match name.as_str() {
+        "upload" => Ok(JsValue::Object(super::upload_id(ctx.vm, id))),
         "timeout" => Ok(JsValue::Number(f64::from(m.timeout()))),
         "withCredentials" => Ok(JsValue::Boolean(m.with_credentials())),
         "readyState" => Ok(JsValue::Number(f64::from(m.state() as u8))),
@@ -71,7 +72,11 @@ pub(super) fn get(
         "responseType" => Ok(JsValue::String(ctx.vm.strings.intern(m.response_type()))),
         attr => {
             if attr == "response" && m.can_use_object_cache() {
-                if let ObjectKind::Xhr(Some(value)) = ctx.get_object(id).kind {
+                if let ObjectKind::Xhr {
+                    response: Some(value),
+                    ..
+                } = ctx.get_object(id).kind
+                {
                     return Ok(value);
                 }
             }
@@ -128,7 +133,9 @@ pub(super) fn get(
                     json
                 }
             };
-            ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(Some(value));
+            if let ObjectKind::Xhr { response, .. } = &mut ctx.vm.get_object_mut(id).kind {
+                *response = Some(value);
+            }
             Ok(value)
         }
     }

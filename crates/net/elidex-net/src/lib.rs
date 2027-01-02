@@ -39,6 +39,7 @@ pub(crate) mod redirect;
 mod resolve;
 pub mod resource_loader;
 mod runtime;
+pub use runtime::budget::REQUEST_BODY_BUDGET_BYTES;
 pub mod sse;
 pub(crate) mod tls;
 pub mod transport;

@@ -316,8 +316,7 @@ fn counter_in_content_property() {
     // Create ::before pseudo-element with counter(chapter) content.
     let before = dom.create_text_ownerless_fixture("[placeholder]");
     dom.append_child(h2, before);
-    dom.world_mut()
-        .insert_one(before, PseudoElementMarker::Before);
+    dom.mark_pseudo_element(before, h2, PseudoElementMarker::Before);
     dom.world_mut().insert_one(
         before,
         elidex_plugin::ComputedStyle {
@@ -451,8 +450,7 @@ fn counters_concatenation() {
     // ::before on inner h2 with counters(section, ".").
     let before = dom.create_text_ownerless_fixture("[placeholder]");
     dom.append_child(h2_inner, before);
-    dom.world_mut()
-        .insert_one(before, PseudoElementMarker::Before);
+    dom.mark_pseudo_element(before, h2_inner, PseudoElementMarker::Before);
     dom.world_mut().insert_one(
         before,
         elidex_plugin::ComputedStyle {
@@ -609,8 +607,7 @@ fn custom_counter_increment() {
     // Add a ::before to item2 to verify counter value is 4 (not 2).
     let before = dom.create_text_ownerless_fixture("[placeholder]");
     dom.append_child(item2, before);
-    dom.world_mut()
-        .insert_one(before, PseudoElementMarker::Before);
+    dom.mark_pseudo_element(before, item2, PseudoElementMarker::Before);
     dom.world_mut().insert_one(
         before,
         elidex_plugin::ComputedStyle {

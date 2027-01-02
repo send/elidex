@@ -165,15 +165,17 @@ fn invoke_handler(
     let state = caller.data_mut();
     let registry = state.dom_registry.clone();
     let handler = registry.resolve(handler_name)?;
+    let mut previous_path = None;
     let result = state.with(|session, dom| {
         if !dom.contains(entity) {
             return Err(elidex_script_session::DomApiError::not_found(
                 "entity does not exist",
             ));
         }
+        previous_path = session.replacement_path(dom);
         handler.invoke(entity, args, session, dom)
     });
-    state.match_effects();
+    state.match_effects(previous_path);
     result.ok()
 }
 

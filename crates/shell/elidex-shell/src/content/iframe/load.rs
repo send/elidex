@@ -41,6 +41,15 @@ impl FrameNetwork {
         ctx: &IframeLoadContext<'_>,
     ) -> std::io::Result<Option<Self>> {
         if iframe_data.credentialless {
+            #[cfg(test)]
+            if let Some(handle) = super::CREDENTIALLESS_NETWORK.with_borrow(Clone::clone) {
+                return Ok(Some(Self {
+                    handle,
+                    cookie_jar: None,
+                    web_storage: None,
+                    broker: None,
+                }));
+            }
             return Self::own(&ctx.network_handle, || {
                 try_spawn_network_process(elidex_net::NetClient::new_credentialless())
             });
@@ -91,10 +100,11 @@ pub(super) enum IframeSource<'a> {
 }
 
 impl<'a> IframeSource<'a> {
-    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank.
+    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank. The `src`
+    /// is encoding-parsed in the environment of the `<iframe>`'s document.
     pub(super) fn from_attributes(
         data: &'a elidex_ecs::IframeData,
-        creator_base_url: &url::Url,
+        creator: &elidex_ecs::UrlEnvironment,
     ) -> Self {
         if let Some(html) = data.srcdoc.as_ref() {
             return Self::Srcdoc(html);
@@ -104,8 +114,8 @@ impl<'a> IframeSource<'a> {
             .src
             .as_ref()
             .filter(|s| !s.is_empty())
-            .and_then(|s| creator_base_url.join(&s.to_scalar()).ok())
-            .unwrap_or(blank);
+            .and_then(|s| creator.parse(&s.to_scalar()).ok())
+            .map_or(blank, elidex_ecs::EncodingParsedUrl::into_url);
         Self::from_url(url)
     }
 
@@ -297,6 +307,7 @@ fn publish_url(
             &network.handle,
             sandbox_flags,
             &state.origin,
+            input.async_fetch,
         );
         if ctx.network_handle.retirement().retired() {
             return None;
@@ -331,8 +342,13 @@ fn publish_url(
             ctx,
         ));
     };
-    let loaded =
-        elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags, &origin);
+    let loaded = elidex_navigation::publish_document(
+        accepted,
+        &network.handle,
+        sandbox_flags,
+        &origin,
+        input.async_fetch,
+    );
     if ctx.network_handle.retirement().retired() {
         return None;
     }
@@ -453,7 +469,7 @@ pub(super) fn try_make_out_of_process_entry(
         oop_pipeline.transition_generation = transition_generation;
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
-        let _ = iframe_chan.send(IframeToBrowser::DocumentLoaded(oop_pipeline.generation));
+        oop_pipeline.parent_load = Some(oop_pipeline.generation);
         FrameThread::new(oop_pipeline, iframe_chan, routes, parent_origin).run();
     };
     let thread = super::spawn_frame(body)?;

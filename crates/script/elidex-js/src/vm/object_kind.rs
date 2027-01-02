@@ -184,12 +184,6 @@ pub enum ObjectKind {
     Collection(Box<super::collections::Collection>),
     /// ECMA-262 §§24.3–4. Only ordinary properties are unconditionally strong.
     WeakCollection(Box<super::natives_collections::weak::Store>),
-    /// HTML §7.2.3. Restricted WindowProxy with virtual own properties.
-    #[cfg(feature = "engine")]
-    RestrictedWindow {
-        target: elidex_script_session::NavigableId,
-        method: ObjectId,
-    },
     /// ECMA-262 §10.4.2 Array exotic object.
     Array {
         store: super::array_store::ArrayStore,
@@ -541,145 +535,11 @@ pub enum ObjectKind {
     /// key was collected.
     #[cfg(feature = "engine")]
     Blob,
-    /// `HTMLCollection` instance (WHATWG DOM §4.2.10).  A *live*
-    /// ordered collection of Element nodes matching one of several
-    /// filter kinds (by tag, by class, children, forms / images /
-    /// links).  Payload-free; the backing
-    /// [`elidex_dom_api::LiveCollection`] (root Entity, owned filter
-    /// strings, cached snapshot, subtree version) lives out-of-band
-    /// in `VmInner::live_collection_states` keyed by this object's
-    /// `ObjectId`.
-    ///
-    /// Live semantics: every read (`length`, `item(i)`, indexed
-    /// access, iterator) consults the cached snapshot, refreshing
-    /// it from the ECS on a subtree-version bump. Callers that need
-    /// a snapshot can spread into an Array.
-    ///
-    /// GC contract: the side-table holds only `Entity`, owned
-    /// `String` / `Vec<String>` (filter needles for
-    /// `ByTagName` / `ByName` / `ByClassNames`), `Vec<Entity>`
-    /// (cached snapshot + `Snapshot` filter's frozen list), and
-    /// `u64` (cached subtree version) — no `ObjectId` references,
-    /// so **no GC tracing is required**; the sweep tail prunes
-    /// `live_collection_states` entries whose `ObjectId` key was
-    /// collected.
-    #[cfg(feature = "engine")]
-    HtmlCollection,
-    /// `NodeList` instance (WHATWG DOM §4.2.10.1).  An ordered
-    /// collection of Node values — may be *live* (from
-    /// `Node.prototype.childNodes` or `document.getElementsByName`)
-    /// or *static* (from `querySelectorAll`, per §4.2.6 — backed by
-    /// [`elidex_dom_api::CollectionFilter::Snapshot`]).  Shares
-    /// the `live_collection_states` side-table with `HtmlCollection`;
-    /// the [`elidex_dom_api::LiveCollection::kind`] field
-    /// disambiguates between the two interfaces, and the filter
-    /// variant records whether a `NodeList` is live or snapshot-
-    /// backed. Do not extend `ObjectKind` for new collection
-    /// variants — extend `CollectionFilter` / `CollectionKind`
-    /// instead so the engine-bound prototype split stays minimal.
-    ///
-    /// GC contract: identical to [`Self::HtmlCollection`] — the
-    /// side-table carries no `ObjectId` references; pruning alongside
-    /// HTMLCollection entries in the sweep tail is sufficient.  For
-    /// static NodeLists, the `LiveCollection`'s `Snapshot` filter
-    /// stores a `Vec<Entity>` whose entries are plain ECS keys (no
-    /// ObjectId), so the `Vec` likewise needs no tracing.
-    #[cfg(feature = "engine")]
-    NodeList,
-    /// `NamedNodeMap` instance (WHATWG DOM §4.9.1) — the live
-    /// collection of an Element's attributes exposed via
-    /// `element.attributes`.  Payload-free; the backing Element
-    /// `Entity` lives in `VmInner::named_node_map_states` keyed by
-    /// this `ObjectId`.
-    ///
-    /// Per spec, NamedNodeMap reflects the element's current
-    /// attribute list on every read — add / remove / update through
-    /// `setAttribute` et al. are visible to a previously-obtained
-    /// NamedNodeMap instance.  Implemented by re-reading the ECS
-    /// `Attributes` component on each access, matching the
-    /// HTMLCollection / NodeList design (no cache, no invalidation
-    /// surface).
-    ///
-    /// GC contract: the side-table stores only an `Entity` — no
-    /// `ObjectId` references — so no trace fan-out.  Sweep tail
-    /// prunes entries whose key `ObjectId` was collected.
-    #[cfg(feature = "engine")]
-    NamedNodeMap,
-    /// `DOMTokenList` instance (WHATWG DOM §3.5 / §7.1) — the
-    /// live wrapper backing `Element.classList`.  Carries the owner
-    /// `Entity` inline (`entity_bits`) so the indexed-property
-    /// exotic + the 10 `classList.*` natives can recover the owner
-    /// without a side-table lookup; every accessor re-reads the
-    /// owner's `class` attribute through the
-    /// `elidex_dom_api::class_list` handlers, so the wrapper is
-    /// stateless beyond the entity reference.
-    ///
-    /// Identity is preserved via `VmInner::class_list_wrapper_cache`
-    /// (when `source` is `DomTokenListSource::Class`) and the
-    /// per-attribute caches added in slot `#11-tags-T2a-url-bearing`
-    /// (`rel_list_wrapper_cache` / `link_rel_list_wrapper_cache` /
-    /// `link_sizes_wrapper_cache`).  GC contract: payload-free in
-    /// trace terms (the `entity_bits` is not an `ObjectId`); the
-    /// sweep tail prunes the matching cache entry whose value
-    /// `ObjectId` was collected.
-    ///
-    /// `source` discriminates which content attribute backs the
-    /// wrapper — see `DomTokenListSource`.  The native methods on
-    /// `DOMTokenList.prototype` route their `invoke_dom_api` method
-    /// name (`"classList.add"` / `"relList.add"` /
-    /// `"linkSizes.add"`) by reading this discriminator at call time.
-    #[cfg(feature = "engine")]
-    DOMTokenList {
-        entity_bits: u64,
-        source: DomTokenListSource,
-    },
-    /// `DOMStringMap` instance (WHATWG HTML §3.2.6 / WebIDL §3.10)
-    /// — the named-property exotic backing `HTMLElement.dataset`.
-    /// Carries the owner `Entity` inline.  `[[Get]]` / `[[Set]]` /
-    /// `[[Delete]]` / `[[OwnPropertyKeys]]` route through
-    /// `dataset.*` handlers in `elidex_dom_api::element::attrs`.
-    ///
-    /// Identity is preserved via `VmInner::dataset_wrapper_cache`
-    /// keyed by owner `Entity`.  GC contract: same as
-    /// [`Self::DOMTokenList`] — the `entity_bits` is not an
-    /// `ObjectId`, so trace fan-out is a no-op; the sweep tail prunes
-    /// `dataset_wrapper_cache` entries whose value `ObjectId` was
-    /// collected.
-    #[cfg(feature = "engine")]
-    DOMStringMap {
-        entity_bits: u64,
-    },
     /// SVG 2 §4.6.7. Entity and attribute only, no JS edges.
     #[cfg(feature = "engine")]
     SvgAnimatedString {
         owner: elidex_ecs::Entity,
         source: elidex_dom_api::element::svg_string::SvgString,
-    },
-    /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
-    /// `Element.style` (mutable inline-style) and the read-only
-    /// declaration returned by `window.getComputedStyle(el)`.
-    ///
-    /// `source` discriminates the backing store:
-    /// - `0` (Inline): `key_bits` = owner `Entity::to_bits().get()`.
-    ///   Mutable; identity-cached per Entity via
-    ///   `VmInner::style_wrapper_cache` so `el.style === el.style`.
-    /// - `1` (Computed): `key_bits` = owner `Entity::to_bits().get()`.
-    ///   Read-only; allocated fresh on each `getComputedStyle` call
-    ///   (matches WPT — identity is NOT preserved across reads).
-    ///
-    /// PR-B will extend with `source = 2` (Rule) keyed by
-    /// `(sheet_entity_bits << 32) | rule_id_low_32_bits`.  Keeping
-    /// the variant unified with a tagged source saves ~600 LoC of
-    /// dispatch boilerplate vs. three separate ObjectKinds.
-    ///
-    /// GC contract: payload-free in trace terms (`source` / `key_bits`
-    /// carry no `ObjectId` references).  Sweep tail prunes the Inline
-    /// `style_wrapper_cache` entries whose value `ObjectId` was
-    /// collected; Computed wrappers are not cached so no prune needed.
-    #[cfg(feature = "engine")]
-    CSSStyleDeclaration {
-        source: u8,
-        key_bits: u64,
     },
     /// `CSSStyleSheet` instance (CSSOM §6.1.2) for a style or loaded link element.
     /// The shared wrapper interner keys the sheet by its owner entity.
@@ -689,15 +549,6 @@ pub enum ObjectKind {
     #[cfg(feature = "engine")]
     CSSStyleSheet {
         entity_bits: u64,
-    },
-    /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
-    /// platform object for a sheet or grouping rule.
-    ///
-    /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
-    #[cfg(feature = "engine")]
-    CSSRuleList {
-        sheet_entity_bits: u64,
-        parent: Option<u64>,
     },
     /// `CSSRule` instance (CSSOM §6.4.2) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
@@ -711,45 +562,6 @@ pub enum ObjectKind {
         kind: elidex_css::RuleKind,
         sheet_entity_bits: u64,
         rule_id: u64,
-    },
-    #[cfg(feature = "engine")]
-    MediaList {
-        sheet_entity_bits: u64,
-        rule_id: u64,
-    },
-    /// Rule-source `CSSStyleDeclaration` (CSSOM §6.6.1).  Distinct
-    /// variant from [`Self::CSSStyleDeclaration`] because the (sheet,
-    /// rule_id) key needs both `u64`s inline — packing them into the
-    /// PR-A unified variant's `key_bits: u64` would require truncating
-    /// `Entity::to_bits()` which is not safe across hecs generations.
-    /// Shares `css_style_declaration_prototype` with the Inline /
-    /// Computed sources so brand checks accept either kind; the
-    /// dispatch trampoline routes by variant.
-    ///
-    /// PR-B ships read-only declaration access (`getPropertyValue` /
-    /// `length` / `item` / `cssText` get).  Mutators
-    /// (`setProperty` / `removeProperty` / `cssText.set`) are silent
-    /// no-ops — write-back through rule-source mutation is deferred
-    /// to slot `#11-css-rule-style-mutation` (requires Selector +
-    /// Declaration serialisers to round-trip the rule's
-    /// `source_text`).
-    ///
-    /// GC contract: payload-free.  Sweep tail prunes
-    /// `rule_style_wrapper_cache` entries whose value was collected.
-    #[cfg(feature = "engine")]
-    CSSRuleStyleDeclaration {
-        sheet_entity_bits: u64,
-        rule_id: u64,
-    },
-    /// `StyleSheetList` instance (CSSOM §6.2.2) — `[[Indexed]]` legacy
-    /// platform object backing `document.styleSheets`.  Fresh-alloc
-    /// on every read (mirrors `CSSRuleList`).  The walker enumerates
-    /// style elements and loaded stylesheet link elements in tree order.
-    ///
-    /// GC contract: payload-free.
-    #[cfg(feature = "engine")]
-    StyleSheetList {
-        document_entity_bits: u64,
     },
     /// `Attr` instance (WHATWG DOM §4.9.2) — the wrapper returned by
     /// `getAttributeNode` / `setAttributeNode` / NamedNodeMap
@@ -768,33 +580,6 @@ pub enum ObjectKind {
     /// the state when its wrapper is collected.
     #[cfg(feature = "engine")]
     Attr,
-    /// `TypedArray` instance view over an `ArrayBuffer` (ECMA-262 §23.2) —
-    /// one of the 11 concrete subclasses identified by `element_kind`.
-    /// The `[[ViewedArrayBuffer]]` / `[[ByteOffset]]` / `[[ByteLength]]` /
-    /// `[[ArrayLength]]` / `[[TypedArrayName]]` / `[[ContentType]]` spec
-    /// slots are all derived from the four fields carried here:
-    /// - `[[ViewedArrayBuffer]]` ← `buffer_id`
-    /// - `[[ByteOffset]]` ← `byte_offset`
-    /// - `[[ByteLength]]` ← `byte_length`
-    /// - `[[ArrayLength]]` ← `byte_length / element_kind.bytes_per_element()`
-    /// - `[[TypedArrayName]]` ← `element_kind.name()`
-    /// - `[[ContentType]]` ← `element_kind.is_bigint() ? BigInt : Number`
-    ///
-    /// All four fields are **immutable after construction** in this PR —
-    /// `ArrayBuffer.prototype.transfer` / `resize` / `detached` tracking
-    /// (ES2024) are deferred to the M4-12 cutover-residual PR along with
-    /// transferable integration.  Matches the `Event` variant precedent
-    /// of immutable spec slots inline in the enum.
-    ///
-    /// GC contract: the trace step marks `buffer_id` so the backing
-    /// ArrayBuffer survives as long as any view is reachable.  No
-    /// side-table — there is nothing to prune post-sweep.
-    TypedArray {
-        buffer_id: ObjectId,
-        byte_offset: u32,
-        byte_length: u32,
-        element_kind: ElementKind,
-    },
     /// `DataView` instance view over an `ArrayBuffer` (ECMA-262 §25.3) —
     /// endian-aware read / write at byte-level granularity.  Unlike
     /// `TypedArray`, has no element-kind: callers pick the type per
@@ -1062,28 +847,6 @@ pub enum ObjectKind {
         /// registry + `*_observer_bindings` map on `HostData`.
         observer_id: u64,
     },
-    /// `Storage` instance backing `window.localStorage` /
-    /// `window.sessionStorage` (WHATWG HTML §12.2.2 and §12.2.3).
-    ///
-    /// Carries the area discriminator inline (`is_local: true` for
-    /// localStorage, `false` for sessionStorage). For the wrapper cache
-    /// lifetime, see `VmInner::storage_local_instance`. Methods use
-    /// `HostData::web_storage` (origin-scoped JSON persistence) for
-    /// `Local` and `HostData::session_storage` (per-VM in-memory
-    /// `IndexMap`) for `Session`.
-    ///
-    /// GC contract: the area discriminator contains no object references.
-    ///
-    /// A2: gated by `compat-webapi` (in addition to `engine`) — the whole
-    /// Web Storage surface is `Legacy`, so an `App`-profile build that compiles
-    /// `engine` without `compat-webapi` drops this variant (and all its glue)
-    /// from the binary. Exhaustive `match`es over `ObjectKind` already compile
-    /// with this variant absent (the pre-existing `engine`-off case), so
-    /// tightening the gate needs no new catch-all arm.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    Storage {
-        is_local: bool,
-    },
     /// `ValidityState` wrapper (HTML §4.10.21.3).  Carries the
     /// owning form-control entity so brand-checked accessor natives
     /// can re-read [`elidex_form::FormControlState`] each time —
@@ -1138,18 +901,6 @@ pub enum ObjectKind {
         parent_dt_id: ObjectId,
         index: u32,
     },
-    /// `DataTransferItemList` wrapper (HTML §6.11.3.1).  Indexed
-    /// platform object reflecting the parent DataTransfer's item
-    /// list.  Payload-free apart from the parent reference; every
-    /// read consults the parent's state.  Identity preserved via
-    /// the parent's `items_wrapper` slot (a single wrapper per
-    /// parent — HTML §6.11.3 IDL marks `items` `[SameObject]`).
-    ///
-    /// GC contract: trace marks `parent_dt_id`.
-    #[cfg(feature = "engine")]
-    DataTransferItemList {
-        parent_dt_id: ObjectId,
-    },
     /// `Touch` instance (Touch Events §3).  Payload-free; the
     /// 12 implemented attributes (identifier / target / coordinates / radii /
     /// rotation / force) live in
@@ -1164,16 +915,6 @@ pub enum ObjectKind {
     /// entries whose key was collected.
     #[cfg(feature = "engine")]
     Touch,
-    /// `TouchList` instance (Touch Events §4). The TouchEvent constructor allocates
-    /// these lists for touches, targetTouches and changedTouches.
-    /// `length` and `item()` read the ordered Touch IDs from
-    /// `super::VmInner::touch_list_states`. Bracket access is unimplemented.
-    ///
-    /// GC contract: trace marks every `Touch` ObjectId in the
-    /// state entry's `items` Vec.  Sweep tail prunes entries
-    /// whose key was collected.
-    #[cfg(feature = "engine")]
-    TouchList,
     /// Live Range (DOM §5.6). The registry holds its two boundary points and the
     /// VM's fallback document. This wrapper holds the registry ID.
     ///
@@ -1286,21 +1027,6 @@ pub enum ObjectKind {
     /// tail prunes `file_data` entries whose key was collected.
     #[cfg(feature = "engine")]
     File,
-    /// `FileList` instance (File API §5).  Payload-free; the ordered
-    /// list of [`Self::File`] `ObjectId`s lives in
-    /// `VmInner::file_list_data` keyed by this `ObjectId`.
-    ///
-    /// Indexed reads and `.item(i)` share the same file IDs.
-    ///
-    /// GC contract: the trace step marks every `File` ObjectId in the
-    /// state entry's `file_ids` Vec.  Sweep tail prunes
-    /// `file_list_data` entries whose key was collected.
-    #[cfg(feature = "engine")]
-    FileList,
-    /// `DOMStringList` instance (HTML §2.6.5) with its associated list, which
-    /// never changes. A `StringId` is permanent, so there is nothing to trace.
-    #[cfg(feature = "engine")]
-    DOMStringList(Box<[StringId]>),
     /// `FileReader` instance (File API §6).  Payload-free; the
     /// readyState machine (state enum, result, error, target blob,
     /// abort sequence counter) lives in `VmInner::file_reader_data`
@@ -1547,7 +1273,10 @@ pub enum ObjectKind {
     EventSource,
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     /// XHR §3.6.9. A successful object response is cached on the wrapper.
-    Xhr(Option<JsValue>),
+    Xhr {
+        upload: ObjectId,
+        response: Option<JsValue>,
+    },
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
@@ -1657,6 +1386,285 @@ pub enum ObjectKind {
     /// `wasm_exported_func_storage` entries whose key was collected.
     #[cfg(feature = "engine")]
     WasmExportedFunction,
+    /// `TypedArray` instance view over an `ArrayBuffer` (ECMA-262 §23.2) —
+    /// one of the 11 concrete subclasses identified by `element_kind`.
+    /// The `[[ViewedArrayBuffer]]` / `[[ByteOffset]]` / `[[ByteLength]]` /
+    /// `[[ArrayLength]]` / `[[TypedArrayName]]` / `[[ContentType]]` spec
+    /// slots are all derived from the four fields carried here:
+    /// - `[[ViewedArrayBuffer]]` ← `buffer_id`
+    /// - `[[ByteOffset]]` ← `byte_offset`
+    /// - `[[ByteLength]]` ← `byte_length`
+    /// - `[[ArrayLength]]` ← `byte_length / element_kind.bytes_per_element()`
+    /// - `[[TypedArrayName]]` ← `element_kind.name()`
+    /// - `[[ContentType]]` ← `element_kind.is_bigint() ? BigInt : Number`
+    ///
+    /// All four fields are **immutable after construction** in this PR —
+    /// `ArrayBuffer.prototype.transfer` / `resize` / `detached` tracking
+    /// (ES2024) are deferred to the M4-12 cutover-residual PR along with
+    /// transferable integration.  Matches the `Event` variant precedent
+    /// of immutable spec slots inline in the enum.
+    ///
+    /// GC contract: the trace step marks `buffer_id` so the backing
+    /// ArrayBuffer survives as long as any view is reachable.  No
+    /// side-table — there is nothing to prune post-sweep.
+    TypedArray {
+        buffer_id: ObjectId,
+        byte_offset: u32,
+        byte_length: u32,
+        element_kind: ElementKind,
+    },
+    // `has_virtual_names` names the kinds from the next one on. They stand
+    // together, after `TypedArray`, so that the question is one comparison. The
+    // order implements the predicate and does not define it.
+    /// A module namespace exotic object (ECMA-262 §10.4.6).
+    ModuleNamespace(Box<super::module::ModuleNamespace>),
+    /// HTML §7.2.3. Restricted WindowProxy with virtual own properties.
+    #[cfg(feature = "engine")]
+    RestrictedWindow {
+        target: elidex_script_session::NavigableId,
+        method: ObjectId,
+    },
+    /// `HTMLCollection` instance (WHATWG DOM §4.2.10).  A *live*
+    /// ordered collection of Element nodes matching one of several
+    /// filter kinds (by tag, by class, children, forms / images /
+    /// links).  Payload-free; the backing
+    /// [`elidex_dom_api::LiveCollection`] (root Entity, owned filter
+    /// strings, cached snapshot, subtree version) lives out-of-band
+    /// in `VmInner::live_collection_states` keyed by this object's
+    /// `ObjectId`.
+    ///
+    /// Live semantics: every read (`length`, `item(i)`, indexed
+    /// access, iterator) consults the cached snapshot, refreshing
+    /// it from the ECS on a subtree-version bump. Callers that need
+    /// a snapshot can spread into an Array.
+    ///
+    /// GC contract: the side-table holds only `Entity`, owned
+    /// `String` / `Vec<String>` (filter needles for
+    /// `ByTagName` / `ByName` / `ByClassNames`), `Vec<Entity>`
+    /// (cached snapshot + `Snapshot` filter's frozen list), and
+    /// `u64` (cached subtree version) — no `ObjectId` references,
+    /// so **no GC tracing is required**; the sweep tail prunes
+    /// `live_collection_states` entries whose `ObjectId` key was
+    /// collected.
+    #[cfg(feature = "engine")]
+    HtmlCollection,
+    /// `FileList` instance (File API §5).  Payload-free; the ordered
+    /// list of [`Self::File`] `ObjectId`s lives in
+    /// `VmInner::file_list_data` keyed by this `ObjectId`.
+    ///
+    /// Indexed reads and `.item(i)` share the same file IDs.
+    ///
+    /// GC contract: the trace step marks every `File` ObjectId in the
+    /// state entry's `file_ids` Vec.  Sweep tail prunes
+    /// `file_list_data` entries whose key was collected.
+    #[cfg(feature = "engine")]
+    FileList,
+    /// `DOMStringList` instance (HTML §2.6.5) with its associated list, which
+    /// never changes. A `StringId` is permanent, so there is nothing to trace.
+    #[cfg(feature = "engine")]
+    DOMStringList(Box<[StringId]>),
+    /// `TouchList` instance (Touch Events §4). The TouchEvent constructor allocates
+    /// these lists for touches, targetTouches and changedTouches.
+    /// `length` and `item()` read the ordered Touch IDs from
+    /// `super::VmInner::touch_list_states`. Bracket access is unimplemented.
+    ///
+    /// GC contract: trace marks every `Touch` ObjectId in the
+    /// state entry's `items` Vec.  Sweep tail prunes entries
+    /// whose key was collected.
+    #[cfg(feature = "engine")]
+    TouchList,
+    /// `DataTransferItemList` wrapper (HTML §6.11.3.1).  Indexed
+    /// platform object reflecting the parent DataTransfer's item
+    /// list.  Payload-free apart from the parent reference; every
+    /// read consults the parent's state.  Identity preserved via
+    /// the parent's `items_wrapper` slot (a single wrapper per
+    /// parent — HTML §6.11.3 IDL marks `items` `[SameObject]`).
+    ///
+    /// GC contract: trace marks `parent_dt_id`.
+    #[cfg(feature = "engine")]
+    DataTransferItemList {
+        parent_dt_id: ObjectId,
+    },
+    /// `NodeList` instance (WHATWG DOM §4.2.10.1).  An ordered
+    /// collection of Node values — may be *live* (from
+    /// `Node.prototype.childNodes` or `document.getElementsByName`)
+    /// or *static* (from `querySelectorAll`, per §4.2.6 — backed by
+    /// [`elidex_dom_api::CollectionFilter::Snapshot`]).  Shares
+    /// the `live_collection_states` side-table with `HtmlCollection`;
+    /// the [`elidex_dom_api::LiveCollection::kind`] field
+    /// disambiguates between the two interfaces, and the filter
+    /// variant records whether a `NodeList` is live or snapshot-
+    /// backed. Do not extend `ObjectKind` for new collection
+    /// variants — extend `CollectionFilter` / `CollectionKind`
+    /// instead so the engine-bound prototype split stays minimal.
+    ///
+    /// GC contract: identical to [`Self::HtmlCollection`] — the
+    /// side-table carries no `ObjectId` references; pruning alongside
+    /// HTMLCollection entries in the sweep tail is sufficient.  For
+    /// static NodeLists, the `LiveCollection`'s `Snapshot` filter
+    /// stores a `Vec<Entity>` whose entries are plain ECS keys (no
+    /// ObjectId), so the `Vec` likewise needs no tracing.
+    #[cfg(feature = "engine")]
+    NodeList,
+    /// `NamedNodeMap` instance (WHATWG DOM §4.9.1) — the live
+    /// collection of an Element's attributes exposed via
+    /// `element.attributes`.  Payload-free; the backing Element
+    /// `Entity` lives in `VmInner::named_node_map_states` keyed by
+    /// this `ObjectId`.
+    ///
+    /// Per spec, NamedNodeMap reflects the element's current
+    /// attribute list on every read — add / remove / update through
+    /// `setAttribute` et al. are visible to a previously-obtained
+    /// NamedNodeMap instance.  Implemented by re-reading the ECS
+    /// `Attributes` component on each access, matching the
+    /// HTMLCollection / NodeList design (no cache, no invalidation
+    /// surface).
+    ///
+    /// GC contract: the side-table stores only an `Entity` — no
+    /// `ObjectId` references — so no trace fan-out.  Sweep tail
+    /// prunes entries whose key `ObjectId` was collected.
+    #[cfg(feature = "engine")]
+    NamedNodeMap,
+    /// `DOMTokenList` instance (WHATWG DOM §3.5 / §7.1) — the
+    /// live wrapper backing `Element.classList`.  Carries the owner
+    /// `Entity` inline (`entity_bits`) so the indexed-property
+    /// exotic + the 10 `classList.*` natives can recover the owner
+    /// without a side-table lookup; every accessor re-reads the
+    /// owner's `class` attribute through the
+    /// `elidex_dom_api::class_list` handlers, so the wrapper is
+    /// stateless beyond the entity reference.
+    ///
+    /// Identity is preserved via `VmInner::class_list_wrapper_cache`
+    /// (when `source` is `DomTokenListSource::Class`) and the
+    /// per-attribute caches added in slot `#11-tags-T2a-url-bearing`
+    /// (`rel_list_wrapper_cache` / `link_rel_list_wrapper_cache` /
+    /// `link_sizes_wrapper_cache`).  GC contract: payload-free in
+    /// trace terms (the `entity_bits` is not an `ObjectId`); the
+    /// sweep tail prunes the matching cache entry whose value
+    /// `ObjectId` was collected.
+    ///
+    /// `source` discriminates which content attribute backs the
+    /// wrapper — see `DomTokenListSource`.  The native methods on
+    /// `DOMTokenList.prototype` route their `invoke_dom_api` method
+    /// name (`"classList.add"` / `"relList.add"` /
+    /// `"linkSizes.add"`) by reading this discriminator at call time.
+    #[cfg(feature = "engine")]
+    DOMTokenList {
+        entity_bits: u64,
+        source: DomTokenListSource,
+    },
+    /// `DOMStringMap` instance (WHATWG HTML §3.2.6 / WebIDL §3.10)
+    /// — the named-property exotic backing `HTMLElement.dataset`.
+    /// Carries the owner `Entity` inline.  `[[Get]]` / `[[Set]]` /
+    /// `[[Delete]]` / `[[OwnPropertyKeys]]` route through
+    /// `dataset.*` handlers in `elidex_dom_api::element::attrs`.
+    ///
+    /// Identity is preserved via `VmInner::dataset_wrapper_cache`
+    /// keyed by owner `Entity`.  GC contract: same as
+    /// [`Self::DOMTokenList`] — the `entity_bits` is not an
+    /// `ObjectId`, so trace fan-out is a no-op; the sweep tail prunes
+    /// `dataset_wrapper_cache` entries whose value `ObjectId` was
+    /// collected.
+    #[cfg(feature = "engine")]
+    DOMStringMap {
+        entity_bits: u64,
+    },
+    /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
+    /// `Element.style` (mutable inline-style) and the read-only
+    /// declaration returned by `window.getComputedStyle(el)`.
+    ///
+    /// `source` discriminates the backing store:
+    /// - `0` (Inline): `key_bits` = owner `Entity::to_bits().get()`.
+    ///   Mutable; identity-cached per Entity via
+    ///   `VmInner::style_wrapper_cache` so `el.style === el.style`.
+    /// - `1` (Computed): `key_bits` = owner `Entity::to_bits().get()`.
+    ///   Read-only; allocated fresh on each `getComputedStyle` call
+    ///   (matches WPT — identity is NOT preserved across reads).
+    ///
+    /// PR-B will extend with `source = 2` (Rule) keyed by
+    /// `(sheet_entity_bits << 32) | rule_id_low_32_bits`.  Keeping
+    /// the variant unified with a tagged source saves ~600 LoC of
+    /// dispatch boilerplate vs. three separate ObjectKinds.
+    ///
+    /// GC contract: payload-free in trace terms (`source` / `key_bits`
+    /// carry no `ObjectId` references).  Sweep tail prunes the Inline
+    /// `style_wrapper_cache` entries whose value `ObjectId` was
+    /// collected; Computed wrappers are not cached so no prune needed.
+    #[cfg(feature = "engine")]
+    CSSStyleDeclaration {
+        source: u8,
+        key_bits: u64,
+    },
+    /// Rule-source `CSSStyleDeclaration` (CSSOM §6.6.1).  Distinct
+    /// variant from [`Self::CSSStyleDeclaration`] because the (sheet,
+    /// rule_id) key needs both `u64`s inline — packing them into the
+    /// PR-A unified variant's `key_bits: u64` would require truncating
+    /// `Entity::to_bits()` which is not safe across hecs generations.
+    /// Shares `css_style_declaration_prototype` with the Inline /
+    /// Computed sources so brand checks accept either kind; the
+    /// dispatch trampoline routes by variant.
+    ///
+    /// PR-B ships read-only declaration access (`getPropertyValue` /
+    /// `length` / `item` / `cssText` get).  Mutators
+    /// (`setProperty` / `removeProperty` / `cssText.set`) are silent
+    /// no-ops — write-back through rule-source mutation is deferred
+    /// to slot `#11-css-rule-style-mutation` (requires Selector +
+    /// Declaration serialisers to round-trip the rule's
+    /// `source_text`).
+    ///
+    /// GC contract: payload-free.  Sweep tail prunes
+    /// `rule_style_wrapper_cache` entries whose value was collected.
+    #[cfg(feature = "engine")]
+    CSSRuleStyleDeclaration {
+        sheet_entity_bits: u64,
+        rule_id: u64,
+    },
+    /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
+    /// platform object for a sheet or grouping rule.
+    ///
+    /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
+    #[cfg(feature = "engine")]
+    CSSRuleList {
+        sheet_entity_bits: u64,
+        parent: Option<u64>,
+    },
+    #[cfg(feature = "engine")]
+    MediaList {
+        sheet_entity_bits: u64,
+        rule_id: u64,
+    },
+    /// `StyleSheetList` instance (CSSOM §6.2.2) — `[[Indexed]]` legacy
+    /// platform object backing `document.styleSheets`.  Fresh-alloc
+    /// on every read (mirrors `CSSRuleList`).  The walker enumerates
+    /// style elements and loaded stylesheet link elements in tree order.
+    ///
+    /// GC contract: payload-free.
+    #[cfg(feature = "engine")]
+    StyleSheetList {
+        document_entity_bits: u64,
+    },
+    /// `Storage` instance backing `window.localStorage` /
+    /// `window.sessionStorage` (WHATWG HTML §12.2.2 and §12.2.3).
+    ///
+    /// Carries the area discriminator inline (`is_local: true` for
+    /// localStorage, `false` for sessionStorage). For the wrapper cache
+    /// lifetime, see `VmInner::storage_local_instance`. Methods use
+    /// `HostData::web_storage` (origin-scoped JSON persistence) for
+    /// `Local` and `HostData::session_storage` (per-VM in-memory
+    /// `IndexMap`) for `Session`.
+    ///
+    /// GC contract: the area discriminator contains no object references.
+    ///
+    /// A2: gated by `compat-webapi` (in addition to `engine`) — the whole
+    /// Web Storage surface is `Legacy`, so an `App`-profile build that compiles
+    /// `engine` without `compat-webapi` drops this variant (and all its glue)
+    /// from the binary. Exhaustive `match`es over `ObjectKind` already compile
+    /// with this variant absent (the pre-existing `engine`-off case), so
+    /// tightening the gate needs no new catch-all arm.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    Storage {
+        is_local: bool,
+    },
 }
 
 // Baseline on 64-bit targets with and without the engine (252700897).

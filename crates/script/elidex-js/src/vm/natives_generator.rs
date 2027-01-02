@@ -184,7 +184,7 @@ impl VmInner {
             } else {
                 let id = callee.expect("generator function");
                 let key = PropertyKey::String(scope.well_known.prototype);
-                match super::coerce::data_without_getters_or_host(&scope, id, key) {
+                match super::property_lookup::data_without_getters_or_host(&scope, id, key) {
                     Some(JsValue::Object(p)) => Some(p),
                     _ => scope.generator_prototype,
                 }

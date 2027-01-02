@@ -383,7 +383,7 @@ fn dispatch_anim_event(target: Entity, event: &AnimationEvent, result: &mut Pipe
     let mut dispatch = DispatchEvent::new_composed(name, target);
     dispatch.cancelable = false;
     dispatch.payload = payload;
-    result.dispatch_event(&mut dispatch);
+    result.dispatch_during_turn(&mut dispatch);
 }
 
 /// Establish the active default timeline at this document's initial render.

@@ -18,6 +18,12 @@ use super::VmInner;
 /// no spec defines a resource limit.
 pub const STACK_EXHAUSTED_MSG: &str = "Maximum call stack size exceeded";
 
+/// The message of the [`VmErrorKind::ResourceLimit`] error of a concatenation
+/// that the string pool has no room for.  VM-defined wording: ECMA-262 sets no
+/// limit on the strings of an agent.  `WellKnownStrings` holds it, so the pool has
+/// it whenever the error is made.
+pub(crate) const CONCATENATION_LIMIT_MSG: &str = "There is no room for the concatenated string";
+
 /// The classes of error object that the VM makes (ECMA-262 §20.5; WebAssembly
 /// JavaScript Interface §5.10).  Each has its prototype in
 /// `VmInner::error_prototypes`, read with `VmInner::error_prototype_of`.
@@ -98,11 +104,12 @@ pub enum VmErrorKind {
     /// Compilation error.
     CompileError,
     /// A stack probe failed, a frame or the value stack reached its limit
-    /// (`resource_limit::check_frame`), or compilation exceeded a bytecode
-    /// limit.
+    /// (`resource_limit::check_frame`), compilation exceeded a bytecode
+    /// limit, or the string pool has no room for a concatenation.
     /// The step was interrupted there (a throw completion; P0
     /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
-    /// Built by [`VmError::resource_limit`], and from a compiler error of
+    /// Built by [`VmError::resource_limit`],
+    /// `VmError::no_room_for_concatenation`, and from a compiler error of
     /// that kind, whose text it keeps; nothing rewrites it, so
     /// [`VmError::is_resource_limit`] holds until a consumer surfaces it
     /// (C-3).  `vm_error_to_thrown` materialises it as a `RangeError` with
@@ -312,7 +319,11 @@ impl VmInner {
     /// object-valued property, or an absent one.  Calls no getter and no
     /// `toString`. Only primitives reach the formatter.
     fn data_property_text(&mut self, id: ObjectId, key: StringId) -> Option<String> {
-        match coerce::data_without_getters_or_host(self, id, PropertyKey::String(key))? {
+        match super::property_lookup::data_without_getters_or_host(
+            self,
+            id,
+            PropertyKey::String(key),
+        )? {
             JsValue::Empty | JsValue::Undefined | JsValue::Object(_) => None,
             primitive => {
                 let id = coerce::to_display_string(self, primitive);
@@ -401,6 +412,12 @@ impl VmError {
     /// [`VmErrorKind::ResourceLimit`], message `STACK_EXHAUSTED_MSG`.
     pub fn resource_limit() -> Self {
         Self::new(VmErrorKind::ResourceLimit, STACK_EXHAUSTED_MSG)
+    }
+
+    /// The string pool has no room for a concatenation: kind
+    /// [`VmErrorKind::ResourceLimit`], message `CONCATENATION_LIMIT_MSG`.
+    pub(crate) fn no_room_for_concatenation() -> Self {
+        Self::new(VmErrorKind::ResourceLimit, CONCATENATION_LIMIT_MSG)
     }
 
     /// True for a [`VmErrorKind::ResourceLimit`] error only — the one test a

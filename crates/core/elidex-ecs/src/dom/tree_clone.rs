@@ -20,6 +20,7 @@
 //! | payload copy | `TagType`, `TextContent`, `CommentData`, `DocTypeData`, `Attributes` | per-`NodeKind` payload |
 //! | intrinsic copy | `Namespace` | "clone a single node" step 2.4 passes the source namespace to *create an element*; sparse-by-absence, so only foreign elements carry it |
 //! | copy (cloning steps) | `AboutBaseUrl` | HTML §3.1.1, the cloning steps for Document nodes: the copy's about base URL is the node's |
+//! | copy | `DocumentEncoding`, `DocumentKind`, `DocumentContentType` | DOM §4.4, "clone a single node", Document steps |
 //! | partial copy | `ScriptState` | HTML §4.12.1.1 *cloning steps* for script elements: only *already started* is taken over |
 //! | derived re-derive | `IframeData` | a pure function of `Attributes` (`IframeData::from_attributes`), so the clone re-derives it from the *cloned* attributes (presence preserved from src) — consistent by construction even if the source component were stale against its attributes (a verbatim copy would otherwise make the inserted clone load a stale URL). The attribute→component direction is now reconciled at the `EcsDom::set_attribute` / mutation-flush seam (`reconcile_attribute_derived_components`), which closed the `IframeData` half of `#11-derived-component-attr-maintenance`; the clone re-derive stays correct independently |
 //! | derived copy (src-parity) | `InlineStyle` | lazily materialized from `attrs("style")` via the canonical `elidex_css::parse_inline_style` on first CSSOM access (not at parse); every CSSOM mutator syncs component→attribute (`sync_to_attribute`), so in that direction copying preserves parity without re-running the CSS parser per cloned element. The attribute→component direction reconciles via the `EcsDom::set_attribute` / `remove_attribute` chokepoint, which drops the cached `InlineStyle` on a generic `setAttribute("style", …)` / `removeAttribute("style")` so the next CSSOM read rehydrates from `attrs("style")` (this closed the `InlineStyle` half of slot `#11-derived-component-attr-maintenance`; the `IframeData` row above covers the other half, now also closed at the same chokepoint seam). Copied *together with* `Attributes`; CSSOM read handlers treat an absent `InlineStyle` as an empty declaration block, so the copy is load-bearing for `.style.*` reads on clones |
@@ -28,8 +29,9 @@
 //! | non-copy + re-derive + overlay (cloning steps) | `FormControlState` (elidex-form) | DOM §4.4 "clone a node" step 3 runs the *cloning steps* other specs define for the node; HTML §4.10.5 `<input>` / §4.10.11 `<textarea>` define theirs as a live-state copy (input: value / dirty value flag / checkedness / dirty checkedness flag / indeterminateness; textarea: raw value / dirty value flag). Out of the copy-set — the type is not nameable from this crate (inverse cargo edge, like `CustomElementState`) — so `FormControlReconciler`'s `SubtreeCreated` arm (elidex-form), for the cause `Clone`, performs it over the src↔dst pairs this module exposes: it re-runs the canonical single-entity init (`create_form_control_state`, the same path the insert-time reconciler takes, so the clone's attribute-derived fields stay single-sourced), then overlays the propagated fields on top. Its worklist is the transient `ClonedFrom` marker the dom-api cloner attaches off those same pairs (row below), swept across the clone's template-inclusive shadow-inclusive descendants. **Implemented**: it runs from `FormControlReconciler`'s `MutationEvent::SubtreeCreated` arm, dispatched before the cloner entry returns, so a never-inserted detached clone already reads correctly; slot `#11-clone-cloning-steps-event` stays closed. |
 //! | transient non-copy (swept in-pass) | `ClonedFrom` (elidex-dom-api) | the clone-provenance marker that drives the row above: the dom-api post-pass attaches it to each `<input>` / `<textarea>` clone (tag-gated, so a large deep clone does not spray one onto every node), recording the src→dst link across the clone, to the `SubtreeCreated` arm, and that arm resolves and removes it within the *same* synchronous clone operation. Scratch provenance, never state, so it must stay out of the copy-set: a src→dst link is a fact about one clone operation, and a nested or subsequent clone of a still-marked entity must not inherit it. Harmless even when a non-consuming caller (dom-api's own clone unit tests) leaves one behind — `source` is a generation-carrying `Entity`, so a stale marker resolves to a `FormControlState` miss rather than a mis-aliased source, and the marker despawns with its entity |
 //! | deliberate non-copy | `LabelIndex` (elidex-form-core) | The control and label entities belong to the original tree. The clone builds its own index on the first labels getter. |
+//! | deliberate non-copy | `CustomValidityMessage` (elidex-form-core) | No cloning steps (HTML §4.10.5 `<input>`, §4.10.11 `<textarea>`) copy the custom validity error message. |
 //! | deliberate non-copy | `DocumentImages`, `ImageRef`, `BackgroundImages` | A clone has no pending work, decoded entries or bindings in the source document. |
-//! | deliberate non-copy | `EventListeners`, `HandlerAttrsProcessed` and `PreBindHandlerAttrsProcessed` (elidex-script-session ECS components — a clone is a new origin, unprocessed: it runs the creation-time event-handler attribute processing itself, and a cloned Document has had no first bind, see `clone_subtree`'s Document branch; WHATWG DOM §4.4 Interface Node, *clone a single node* step 2.5 appends the attributes at the clone's own creation), `ElementState`, `FocusValueSnapshot` (elidex-form — the first-focus value and the user-change mark of the *current* focus session are transient interaction state, never copied to a clone), `ScrollState`, `WantedScroll`, `IsModalDialog`, `DialogReturnValue`, `OutputDefaultValue`, `OutputValueOverride`, `ImageData`, `BackgroundOwner`, `LinkStylesheet`, `CollectedStylesheet` (elidex-dom-api — the per-owner parsed-sheet cascade cache + `sheet_version` stamp; a clone must re-derive its own via `collect_document_stylesheets`'s version-compare, never inherit the source's parsed `Arc` / stamp), `InlineFlow`, `InlineFragment`, `InlineFlowLine`, `ColumnFlowSlice`, `InColumn`, `ListItemMarker`, `PseudoElementMarker`, `AnonymousTableMarker`, `SlotAssignment`, `ManualNodes`, `ManualSlot`, `AssignedSlotHistory`, `SummarySlots`, `BaseFrozenUrl`, `BaseFrozenAtParse` (elidex-dom-api), `Canvas2dContext` / `CanvasDirty` (elidex-web-canvas) | no *clone a node* step copies these (DOM §4.4 — the only explicitly gated copy is the clonable shadow root, step 6); interaction / loader / layout-derived state is regenerated by its owning system, identity caches must never alias |
+//! | deliberate non-copy | `EventListeners`, `HandlerAttrsProcessed` and `PreBindHandlerAttrsProcessed` (elidex-script-session ECS components — a clone is a new origin, unprocessed: it runs the creation-time event-handler attribute processing itself, and a cloned Document has had no first bind, see `clone_subtree`'s Document branch; WHATWG DOM §4.4 Interface Node, *clone a single node* step 2.5 appends the attributes at the clone's own creation), `ElementState`, `FocusValueSnapshot` (elidex-form — the first-focus value and the user-change mark of the *current* focus session are transient interaction state, never copied to a clone), `ScrollState`, `WantedScroll`, `IsModalDialog`, `DialogReturnValue`, `OutputDefaultValue`, `OutputValueOverride`, `ImageData`, `BackgroundOwner`, `LinkStylesheet`, `CollectedStylesheet` (elidex-dom-api — the per-owner parsed-sheet cascade cache + `sheet_version` stamp; a clone must re-derive its own via `collect_document_stylesheets`'s version-compare, never inherit the source's parsed `Arc` / stamp), `InlineFlow`, `InlineBoxPieces`, `InlineFragment`, `InlineFlowLine`, `ColumnFlowSlice`, `InColumn`, `ListItemMarker`, `PseudoElementMarker`, `AnonymousTableMarker`, `SlotAssignment`, `ManualNodes`, `ManualSlot`, `AssignedSlotHistory`, `SummarySlots`, `BaseFrozenUrl`, `BaseFrozenAtParse` (elidex-dom-api), `Canvas2dContext` / `CanvasDirty` (elidex-web-canvas) | no *clone a node* step copies these (DOM §4.4 — the only explicitly gated copy is the clonable shadow root, step 6); interaction / loader / layout-derived state is regenerated by its owning system, identity caches must never alias |
 //! | deliberate non-copy | `CreatedBeforeBase` | It tells of the parse that made the source. No parser made the clone. |
 //! | deliberate non-copy | `SinceLayout` | what style resolution changed on the source since the last layout; the copy has no style output and no box yet |
 //! | deliberate non-copy (Document) | `AssociatedInertTemplateDocument`, `InertTemplateDocument` | DOM §4.4 *clone a single node* step 5's Document branch (5.1–5.3) copies no associated inert template document (HTML §4.12.3): a cloned Document is "not created by" the *appropriate template contents owner document* algorithm and gets its own inert document on first need, and a clone of an inert document is an ordinary Document |
@@ -51,7 +53,7 @@ use crate::components::{
     AboutBaseUrl, AssociatedDocument, Attributes, CommentData, DocTypeData, IframeData,
     InlineStyle, Namespace, NodeKind, TagType, TextContent, TreeRelation,
 };
-use crate::ScriptState;
+use crate::{DocumentEncoding, ScriptState};
 use hecs::{Entity, EntityBuilder};
 
 use super::{EcsDom, NewNodeOwner};
@@ -209,7 +211,11 @@ impl EcsDom {
         // so `clone()` clones the *data* rather than the reference
         // handle (which would keep `self.world` borrowed and block
         // the subsequent `spawn`).
-        let tag = self.world.get::<&TagType>(src).ok().map(|t| (*t).clone());
+        let tag = if kind == NodeKind::Element {
+            self.world.get::<&TagType>(src).ok().map(|t| (*t).clone())
+        } else {
+            None
+        };
         let text = self
             .world
             .get::<&TextContent>(src)
@@ -263,15 +269,6 @@ impl EcsDom {
                 .world
                 .get::<&ScriptState>(src)
                 .is_ok_and(|state| state.already_started);
-        // HTML §3.1.1, the cloning steps for Document nodes.
-        let about_base = (kind == NodeKind::Document)
-            .then(|| {
-                self.world
-                    .get::<&AboutBaseUrl>(src)
-                    .ok()
-                    .map(|u| (*u).clone())
-            })
-            .flatten();
         // The clone copies the facts the source has and invents none:
         // `kind` is the source's own `NodeKind`, read by the caller (a
         // source without one is not cloned; no kind is inferred from
@@ -279,10 +276,11 @@ impl EcsDom {
         builder.add(TreeRelation::default());
         if kind == NodeKind::Document {
             builder.add(super::DocumentVisibility::default());
+            self.copy_document_facts(src, builder);
         }
         builder.add(kind);
         if let Some(tag) = tag {
-            if namespace.unwrap_or(Namespace::Html) == Namespace::Html && tag.0 == "iframe" {
+            if self.matches_element_name(src, crate::ElementNameQuery::Html("iframe")) {
                 builder.add(super::iframe_connection::IframeConnection::default());
             }
             builder.add(tag);
@@ -311,15 +309,30 @@ impl EcsDom {
         if script_started {
             builder.add(ScriptState::started());
         }
-        if let Some(about_base) = about_base {
-            builder.add(about_base);
-        }
         if let Some(doc) = self.validate_owner_document(stamp) {
             builder.add(AssociatedDocument(doc));
         }
-        let cloned = self.spawn_with_link_revision(builder.build());
+        let cloned = self.spawn_with_link_revision(kind, builder.build());
         self.enroll_slot_route(cloned);
         cloned
+    }
+
+    /// Add to `builder` what a clone of the Document `src` takes over.
+    fn copy_document_facts(&self, src: Entity, builder: &mut EntityBuilder) {
+        // DOM §4.4, clone a single node, the step for a Document.
+        if let Some(kind) = self.document_kind(src) {
+            builder.add(kind);
+        }
+        if let Ok(mime) = self.world.get::<&crate::DocumentContentType>(src) {
+            builder.add((*mime).clone());
+        }
+        if let Ok(encoding) = self.world.get::<&DocumentEncoding>(src) {
+            builder.add(*encoding);
+        }
+        // HTML §3.1.1, the cloning steps for Document nodes.
+        if let Ok(about_base) = self.world.get::<&AboutBaseUrl>(src) {
+            builder.add((*about_base).clone());
+        }
     }
 
     /// Clone each child of `src` under `dst`, then every descendant

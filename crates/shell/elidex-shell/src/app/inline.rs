@@ -106,7 +106,9 @@ impl App {
                 interactive
                     .pipeline
                     .hit_test(content_pos)
-                    .map(|hit| hover::collect_hover_chain(&interactive.pipeline.dom, hit.entity))
+                    .map(|hit| {
+                        hover::collect_hover_chain(&interactive.pipeline.dom, hit.target.entity())
+                    })
                     .unwrap_or_default()
             } else {
                 Vec::new()

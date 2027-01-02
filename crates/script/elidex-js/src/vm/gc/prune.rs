@@ -89,16 +89,6 @@ impl VmInner {
         // path a future PR introduces).
         self.pending_timeout_signals
             .retain(|_, signal_id| bit_get(marks, signal_id.0));
-        // `dispatched_events` — event ObjectIds whose dispatch is
-        // currently in flight.  The event is rooted during its
-        // listener walk (via the caller's JS stack), so a
-        // collected entry indicates the walk completed without
-        // calling `dispatched_events.remove` (e.g. a Rust panic
-        // in a native helper between the insert and the cleanup
-        // sentinel).  Treat it as defensive: drop the stale id
-        // so a recycled slot can't observe "already dispatching"
-        // membership.
-        self.dispatched_events.retain(|id| bit_get(marks, id.0));
         // `headers_states` — prune entries whose key `Headers`
         // instance was collected so a recycled slot does not
         // inherit a stale list / guard.  Matches the
@@ -217,12 +207,12 @@ impl VmInner {
         // marked together while either side is reachable).
         self.usp_parent_url
             .retain(|sp_id, url_id| bit_get(marks, sp_id.0) && bit_get(marks, url_id.0));
-        // `form_data_states` — payload includes Blob ObjectIds
-        // for `FormDataValue::Blob` entries; those are marked
+        // `form_data_states` — payload includes the ObjectIds
+        // of `FormDataValue::File` entries; those are marked
         // through the `trace_work_list` arm so by sweep time the
-        // Blobs are alive whenever the FormData is alive.  Drop
+        // files are alive whenever the FormData is alive.  Drop
         // entries whose key `FormData` instance was collected
-        // (the entry's Blob references are no longer reachable
+        // (the entry's file references are no longer reachable
         // through the FormData wrapper anyway).
         self.form_data_states.retain(|id, _| bit_get(marks, id.0));
         // `#11-wrapper-identity-seam` — ONE sweep-retain over the

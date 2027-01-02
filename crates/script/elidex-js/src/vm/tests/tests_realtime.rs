@@ -13,9 +13,7 @@
 //!   on the cloneable list).
 //! - `Vm::unbind` CRIT-A teardown — every active WebSocket /
 //!   EventSource conn_id emits `WebSocketClose` / `EventSourceClose`
-//!   to the outgoing handle BEFORE the side-tables are cleared,
-//!   matching the [`super::super::host::fetch_tick`]
-//!   `reject_pending_fetches_with_error` shape.
+//!   to the outgoing handle BEFORE the side-tables are cleared.
 //!
 //! Test infra notes: shares the [`build_min_doc`] / `UnbindOnDrop`
 //! / `with_realtime_vm` pattern with `tests_websocket/mod.rs` and

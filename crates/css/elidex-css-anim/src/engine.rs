@@ -253,13 +253,11 @@ impl ActiveAnimations {
         property: &str,
         before: elidex_plugin::CssValue,
         after: &elidex_plugin::CssValue,
-        style: &crate::style::AnimStyle,
+        list: &crate::detection::TransitionList<'_>,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) -> Option<elidex_plugin::CssValue> {
-        let matched = crate::detection::find_transition_index(&style.transition_property, property);
-        let can_start = matched
-            .and_then(|index| crate::detection::positive_timing(style, index))
-            .is_some();
+        let matched = list.index(property);
+        let can_start = matched.and_then(|index| list.timing(index)).is_some();
         if matched.is_some() && self.completed_transitions.get(property) == Some(after) {
             return None;
         }
@@ -284,6 +282,11 @@ impl ActiveAnimations {
         let outgoing = self.transitions.remove(index);
         push_transition_cancellation(events, entity, &outgoing);
         None
+    }
+
+    pub(crate) fn has_endpoint(&self, property: &str) -> bool {
+        self.completed_transitions.contains_key(property)
+            || self.transitions.iter().any(|t| t.property == property)
     }
 
     /// Completed endpoints participate in the next style change even after
@@ -515,19 +518,15 @@ impl ActiveAnimations {
     /// stands still. The start of a transition compares the published style, which holds the
     /// sample of the animation, with the cascaded one, which does not. The answer is per
     /// target, whatever the properties are.
-    pub fn next_pass_can_differ(&self, style: Option<&crate::style::AnimStyle>) -> bool {
+    pub fn next_pass_can_differ(
+        &self,
+        style: Option<&crate::style::AnimStyle>,
+        registry: &elidex_plugin::CssPropertyRegistry,
+    ) -> bool {
         self.needs_frame_sample()
             || !self.animations.is_empty()
                 && style.is_some_and(|style| {
-                    let none = crate::style::TransitionProperty::None;
-                    style
-                        .transition_property
-                        .iter()
-                        .enumerate()
-                        .any(|(index, property)| {
-                            *property != none
-                                && crate::detection::positive_timing(style, index).is_some()
-                        })
+                    crate::detection::TransitionList::new(style, Some(registry)).can_start()
                 })
     }
 

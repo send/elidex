@@ -352,17 +352,18 @@ fn xhr_active_listener_roots_and_release() {
 }
 
 #[test]
-fn xhr_gc_during_reader_and_handle_swap() {
-    for swap in [false, true] {
+fn xhr_gc_during_reader() {
+    for keep_listener in [false, true] {
         let mut vm = fixture();
-        vm.eval(&format!("var swap={swap}")).unwrap();
+        vm.eval(&format!("var keepListener={keep_listener}"))
+            .unwrap();
         vm.eval(
             r#"
             var calls=0,x=new XMLHttpRequest();
             x.onreadystatechange=()=>{
                 if(x.readyState===2){
                     x.onreadystatechange=null;
-                    if(!swap) x.onload=null;
+                    if(!keepListener) x.onload=null;
                     x=null;
                 }
             };
@@ -374,18 +375,20 @@ fn xhr_gc_during_reader_and_handle_swap() {
         .unwrap();
         vm.tick_network();
         assert!(!vm.inner.pending_tasks.is_empty());
-        if swap {
-            vm.install_network_handle(std::rc::Rc::new(
-                elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-            ));
-        }
         vm.inner.collect_garbage();
-        // XHR §3.2 retains the load listener until the error task runs.
-        assert_eq!(vm.inner.xhr.keys().count(), usize::from(swap));
+        // XHR §3.2 retains the load listener until the load task runs.
+        assert_eq!(vm.inner.xhr.keys().count(), usize::from(keep_listener));
         finish(&mut vm);
         vm.inner.collect_garbage();
         assert_eq!(vm.inner.xhr.keys().count(), 0);
-        assert!(eval_bool(&mut vm, "calls===0"));
+        assert!(eval_bool(
+            &mut vm,
+            if keep_listener {
+                "calls===1"
+            } else {
+                "calls===0"
+            }
+        ));
     }
 }
 
@@ -768,58 +771,13 @@ fn xhr_collection_during_conversion_and_notification() {
 }
 
 #[test]
-fn xhr_handle_replacement_fails_active_send() {
-    for received in [false, true] {
-        let mut vm = fixture();
-        vm.eval(
-            r#"
-            var events=[], x=new XMLHttpRequest();
-            x.open("GET","/resource");
-            x.timeout=60000;
-            x.onreadystatechange=()=>events.push(x.readyState);
-            x.onerror=()=>events.push("error");
-            x.onload=()=>events.push("load");
-            x.onloadend=()=>events.push("end");
-            x.send();
-        "#,
-        )
-        .unwrap();
-        if received {
-            // eval would also run the queued reader. Check HEADERS_RECEIVED
-            // in the event log after the replacement instead.
-            vm.tick_network();
-            assert!(!vm.inner.pending_tasks.is_empty());
-        }
-        vm.install_network_handle(std::rc::Rc::new(
-            elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-        ));
-        assert!(vm.inner.timer_queue.is_empty());
-        finish(&mut vm);
-        assert!(eval_bool(
-            &mut vm,
-            "x.readyState===4 && x.status===0 && x.responseText===''"
-        ));
-        let expected = if received {
-            "2,4,error,end"
-        } else {
-            "4,error,end"
-        };
-        assert!(eval_bool(
-            &mut vm,
-            &format!("events.join(',')==='{expected}'")
-        ));
-        assert!(vm.inner.xhr.routes_empty());
-    }
-}
-
-#[test]
 #[allow(unsafe_code)]
 fn xhr_delivers_once_after_window_rebind() {
     use super::super::{test_helpers::bind_vm, value::JsValue};
     use elidex_ecs::EcsDom;
     use elidex_script_session::SessionCore;
 
-    for (received, replace) in [(false, false), (true, false), (true, true)] {
+    for received in [false, true] {
         let mut session = SessionCore::new();
         let mut dom = EcsDom::new();
         let document = dom.create_document_root();
@@ -845,11 +803,6 @@ fn xhr_delivers_once_after_window_rebind() {
             assert!(!vm.inner.pending_tasks.is_empty());
         }
         vm.unbind();
-        if replace {
-            vm.install_network_handle(std::rc::Rc::new(
-                elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-            ));
-        }
         vm.inner.collect_garbage();
         vm.tick_network();
         vm.inner.deliver_arrivals();
@@ -866,11 +819,7 @@ fn xhr_delivers_once_after_window_rebind() {
         unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
         vm.inner.deliver_arrivals();
         finish(&mut vm);
-        let expected = if replace {
-            "events === 'errorend' && x.status === 0"
-        } else {
-            "/^p+loadend$/.test(events) && x.status === 200"
-        };
+        let expected = "/^p+loadend$/.test(events) && x.status === 200";
         assert!(eval_bool(&mut vm, expected));
         vm.inner.deliver_arrivals();
         assert!(eval_bool(&mut vm, expected));
@@ -878,3 +827,5 @@ fn xhr_delivers_once_after_window_rebind() {
         vm.unbind();
     }
 }
+
+mod document;

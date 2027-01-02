@@ -18,7 +18,7 @@ pub struct ScriptState {
     pub intended_document: Option<Entity>,
     /// *Force async*.
     pub force_async: bool,
-    /// Document whose arrival set owns the pending external script.
+    /// Preparation-time document (HTML §4.12.1.1, prepare step 18).
     pub preparation_document: Option<Entity>,
 }
 
@@ -71,10 +71,19 @@ impl ScriptState {
     }
 }
 
+/// Parser notifications awaiting publication. Results live on the elements.
+#[derive(Debug, Default)]
+pub struct ParserScripts {
+    pub ordinary: Vec<Entity>,
+    pub deferred: Vec<Entity>,
+}
+
 /// Per-Document state for script execution (HTML §4.12.1.1).
 /// A document without this component has no current script.
 #[derive(Debug, Default)]
 pub struct ScriptLists {
+    /// Some even for an empty batch, until the owner publishes the document.
+    pub parser: Option<ParserScripts>,
     /// The element exposed by Document.currentScript, if any.
     pub current: Option<Entity>,
     /// HTML §4.12.1.1 scripts that execute as soon as possible.

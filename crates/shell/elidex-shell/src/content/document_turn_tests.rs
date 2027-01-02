@@ -116,7 +116,7 @@ fn assert_delivered(work: &str, says: &str, at: Option<&str>, own_thread: bool) 
     let mut expected = ["timer".to_owned(), says.to_owned()];
     expected.sort();
     assert_eq!(seen(&state), expected);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 const FETCH: &str =
@@ -329,6 +329,8 @@ const FIELD: &str = "<body><input id=x \
 /// Controls whose state an arrival changes. The check box `d` differs from its default.
 const CONTROLS: &str = "<body><form id=f><input type=checkbox id=c>\
     <input type=checkbox id=d checked></form>\
+    <select id=s style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'>\
+    <option>One</option><option>Two</option></select>\
     <script>document.getElementById('d').checked = false</script></body>";
 
 /// Runs `effect` in the callback `by` of the top document or of its frame, and says
@@ -383,7 +385,7 @@ fn is_painted_on(html: &str, by: &str, effect: &str, in_frame: bool) -> bool {
             break now;
         }
     };
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     before != after
 }
 
@@ -405,6 +407,8 @@ fn a_control_state_that_an_answer_sets_is_painted() {
     for (effect, painted) in [
         ("document.getElementById('c').checked = true;", true),
         ("document.getElementById('f').reset();", true),
+        ("document.getElementById('s').selectedIndex = 1;", true),
+        ("document.getElementById('s').selectedIndex = 0;", false),
         ("", false),
     ] {
         for in_frame in [false, true] {
@@ -773,5 +777,25 @@ fn missing_style_read_in_frame_timer() {
             at,
             own_thread,
         );
+    }
+}
+
+/// A control of template contents is not painted, so a write to it asks for no paint.
+#[test]
+fn a_control_that_is_in_template_contents_is_no_input_of_the_paint() {
+    let (mut state, _browser) =
+        super::test_support::build_test_content_state("<div id=host></div><input id=shown>", "");
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('host').innerHTML = '<template><input></template>';
+         globalThis.hidden = document.getElementById('host').firstChild.content.firstChild;",
+    );
+    for (control, changed) in [
+        ("hidden", false),
+        ("document.getElementById('shown')", true),
+    ] {
+        let before = state.pipeline.render_inputs();
+        eval(&mut state.pipeline, &format!("{control}.value = 'typed';"));
+        assert_eq!(state.pipeline.render_changed(&before), changed, "{control}");
     }
 }

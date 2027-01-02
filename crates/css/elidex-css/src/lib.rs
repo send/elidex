@@ -40,8 +40,8 @@ pub use page::{parse_page_size, PageAlternative, PageRule};
 #[cfg(any(test, feature = "fixtures"))]
 pub use parser::parse_stylesheet;
 pub use parser::{
-    parse_single_rule, parse_single_rule_with_registry, parse_stylesheet_with_registry, CssRule,
-    Stylesheet,
+    parse_html_ua_stylesheet, parse_single_rule, parse_single_rule_with_registry,
+    parse_stylesheet_with_registry, CssRule, Stylesheet,
 };
 pub use selector::{
     parse_selector_from_str, parse_selector_list, AnPlusB, AttributeCase, AttributeMatcher,

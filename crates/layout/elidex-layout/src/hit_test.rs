@@ -5,7 +5,7 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, InlinePieces, PseudoElementMarker};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
 };
@@ -14,16 +14,54 @@ use elidex_layout_block::table_parts::is_table_row_track;
 use elidex_plugin::transform_math::{
     compute_element_transform, mul_affine, resolve_child_perspective, Perspective, IDENTITY,
 };
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
+use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Rect, Vector, Visibility};
+
+/// The node a hit is reported for, before event dispatch and shadow retargeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicTarget(Entity);
+
+impl PublicTarget {
+    /// Selectors Level 4 §3.6.2 binds a pseudo-element to its originating element.
+    /// CSS Pseudo-Elements Level 4 §4.1: when computed `content` is not `none`,
+    /// `::before` and `::after` generate boxes as if they were its immediate children.
+    /// CSSOM View §5 leaves the details of hit testing unspecified.
+    ///
+    /// elidex-defined: report a hit on either pseudo-element to its recorded origin.
+    /// Table fixup can change the box parent. If the origin is missing or outside
+    /// the document being rendered, report no hit.
+    fn from_box(dom: &EcsDom, node: Entity) -> Option<Self> {
+        if dom.world().satisfies::<&PseudoElementMarker>(node) {
+            let origin = dom.pseudo_origin(node)?;
+            // A different document can still be connected before the next layout.
+            return dom
+                .is_document_root(dom.find_tree_root_composed(origin))
+                .then_some(Self(origin));
+        }
+        Some(Self(node))
+    }
+
+    /// The node for input, focus and scrolling.
+    #[must_use]
+    pub fn entity(self) -> Entity {
+        self.0
+    }
+}
 
 /// Result of a hit test.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitTestResult {
-    /// The entity at the hit point (front-most in painter's order).
-    pub entity: Entity,
-    /// The hit point in the coordinates of the entity's `LayoutBox`: without the scroll
-    /// and the transforms under which it is drawn.
+    /// The node to which the hit is reported.
+    pub target: PublicTarget,
+    /// The front-most box, for geometry.
+    pub box_entity: Entity,
+    /// The hit point in the coordinates of that box, without scroll or transforms.
     pub point: Point,
+}
+
+#[derive(Clone, Copy)]
+struct BoxHit {
+    entity: Entity,
+    point: Point,
 }
 
 /// Immutable query parameters for a hit test.
@@ -104,18 +142,42 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
     if let Some(document) = dom.document_root() {
         hit_test_subtree(dom, document, query, &mut pass, 0, ctx);
     }
-    pass.result
+    let hit = pass.result?;
+    Some(HitTestResult {
+        target: PublicTarget::from_box(dom, hit.entity)?,
+        box_entity: hit.entity,
+        point: hit.point,
+    })
 }
 
 #[derive(Default)]
 struct HitTestPass {
-    result: Option<HitTestResult>,
+    result: Option<BoxHit>,
     /// The boxes around the current one that are broken over columns. Their matrices are not
     /// in [`TransformContext::cumulative`].
     columns: ColumnEffects,
     /// The boxes around the current one whose `overflow` clips the point away. They cut only
     /// what they contain (CSS 2 §11.1.1), so nothing is skipped before it has the point.
     missed: Vec<Entity>,
+    /// Matrix before translating each moving scrollport's contents.
+    scrolling: Vec<(Entity, [f64; 6])>,
+}
+
+impl HitTestPass {
+    fn enter_scroll(&mut self, dom: &EcsDom, entity: Entity, outside: [f64; 6]) -> [f64; 6] {
+        let Ok(scroll) = dom.world().get::<&elidex_ecs::ScrollState>(entity) else {
+            return outside;
+        };
+        let offset = scroll.scroll_offset;
+        if offset == Vector::<f32>::ZERO {
+            return outside;
+        }
+        self.scrolling.push((entity, outside));
+        mul_affine(
+            outside,
+            [1., 0., 0., 1., -f64::from(offset.x), -f64::from(offset.y)],
+        )
+    }
 }
 
 /// Walk the subtree of a child, under the matrices of its own column if the box is broken.
@@ -130,6 +192,52 @@ fn hit_test_subtree(
     if elidex_layout_block::helpers::is_text_node(dom, entity) {
         return;
     }
+    // CSS 2 §11.1.1. Leave the same scrollports as painting before
+    // applying the child's own effects, and restore them for its siblings.
+    let mut keep = pass.scrolling.len();
+    if keep != 0 {
+        let position = dom
+            .world()
+            .get::<&ComputedStyle>(entity)
+            .map_or(elidex_plugin::Position::Static, |s| s.position);
+        if matches!(
+            position,
+            elidex_plugin::Position::Absolute | elidex_plugin::Position::Fixed
+        ) {
+            let mut inside = elidex_layout_block::helpers::BoxTree::nodes_inside_containing_box(
+                dom, entity, position,
+            );
+            for &(port, outside) in pass.scrolling.iter().rev() {
+                if !inside.any(|node| node == port) {
+                    break;
+                }
+                ctx.cumulative = outside;
+                keep -= 1;
+            }
+        }
+    }
+    let left = pass.scrolling.split_off(keep);
+    hit_in_columns(dom, entity, query, pass, depth, ctx);
+    pass.scrolling.truncate(keep);
+    pass.scrolling.extend(left);
+}
+
+fn hit_in_columns(
+    dom: &EcsDom,
+    entity: Entity,
+    query: &HitTestQuery,
+    pass: &mut HitTestPass,
+    depth: u32,
+    mut ctx: TransformContext,
+) {
+    // The first column can be clipped or singular while a later line is
+    // visible. Keep ancestor effects open for the lines and their children.
+    let index = dom.inline_pieces(entity);
+    let subject = (entity, index.as_ref());
+    if !pass.columns.is_empty() && index.is_some() {
+        let columns = Some((InColumns::Open, (ctx.cumulative, pass.missed.len())));
+        return hit_test_box(dom, subject, query, pass, depth, ctx, columns);
+    }
     let Some((part, columns)) = pass.columns.of_child(dom, entity) else {
         return;
     };
@@ -137,7 +245,7 @@ fn hit_test_subtree(
     let missed = pass.missed.len();
     let Some(part) = part else {
         let columns = columns.map(|columns| (columns, (outside, missed)));
-        return hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+        return hit_test_box(dom, subject, query, pass, depth, ctx, columns);
     };
     // A fixed child has another point, but then none of these boxes contains it.
     let point = query.point_in(ctx.in_fixed);
@@ -146,14 +254,60 @@ fn hit_test_subtree(
     ctx.perspective = part.child_perspective(&ctx.perspective);
     if part.is_open {
         let columns = columns.map(|columns| (columns, (outside, missed)));
-        hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+        hit_test_box(dom, subject, query, pass, depth, ctx, columns);
         return pass.missed.truncate(missed);
     }
     let around = std::mem::take(&mut pass.columns);
     let columns = columns.map(|columns| (columns, (ctx.cumulative, pass.missed.len())));
-    hit_test_box(dom, entity, query, pass, depth, ctx, columns);
+    hit_test_box(dom, subject, query, pass, depth, ctx, columns);
     pass.columns = around;
     pass.missed.truncate(missed);
+}
+
+/// Column effects precede the subject's own transform. In columns its
+/// descendants receive the latter through BoxEffects::open exactly once.
+fn inline_hit(
+    dom: &EcsDom,
+    entity: Entity,
+    index: &InlinePieces<'_>,
+    pass: &mut HitTestPass,
+    point: Point,
+    ctx: &TransformContext,
+    own: Option<(Rect, &ComputedStyle)>,
+) -> Option<Point> {
+    let mut hit = None;
+    index.visit_until(|rect, part| {
+        let mut matrix = ctx.cumulative;
+        let mut perspective = ctx.perspective;
+        if !pass.columns.is_empty() {
+            let Some(effects) = pass.columns.of_part(dom, part) else {
+                return false;
+            };
+            matrix = effects.matrix(matrix);
+            perspective = effects.child_perspective(&perspective);
+            let missed = pass.missed.len();
+            pass.missed
+                .extend(effects.clips_without(ctx.cumulative, point));
+            let clipped = is_clipped(dom, entity, &pass.missed);
+            pass.missed.truncate(missed);
+            if clipped {
+                return false;
+            }
+        }
+        if let Some((area, style)) =
+            own.filter(|(_, s)| s.has_transform || perspective.distance.is_some())
+        {
+            let Some(transform) = compute_element_transform(style, &area, &perspective) else {
+                return false;
+            };
+            matrix = mul_affine(matrix, transform);
+        }
+        if let Some(local) = point_in_drawn(&rect, matrix, point) {
+            hit = Some(local);
+        }
+        false
+    });
+    hit
 }
 
 /// Test a box, then its children. `in_columns` is `None` for a box that is in no column or
@@ -164,7 +318,7 @@ fn hit_test_subtree(
 /// "Last hit wins" within each layer, and higher layers overwrite lower ones.
 fn hit_test_box(
     dom: &EcsDom,
-    entity: Entity,
+    (entity, index): (Entity, Option<&InlinePieces<'_>>),
     query: &HitTestQuery,
     pass: &mut HitTestPass,
     depth: u32,
@@ -215,22 +369,28 @@ fn hit_test_box(
         let broken = effects.insert(broken);
         broken.hit_point(&fragments, outer, outside, point)
     } else {
-        if let Some((area, style)) = transform_box
-            .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
-        {
-            let affine = compute_element_transform(style, &area, &ctx.perspective);
-            // backface-hidden and facing away — skip subtree
-            let Some(affine) = affine else { return };
-            child_cumulative = mul_affine(ctx.cumulative, affine);
+        if index.is_none() || outside.is_none() {
+            if let Some((area, style)) = transform_box
+                .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
+            {
+                let affine = compute_element_transform(style, &area, &ctx.perspective);
+                // backface-hidden and facing away — skip subtree
+                let Some(affine) = affine else { return };
+                child_cumulative = mul_affine(ctx.cumulative, affine);
+            }
         }
-        // Invert the transform once. A multi-line inline can have gaps in
-        // the union of its line fragments (CSS 2 §9.5, CSSOM View §6).
-        border_box
-            .and_then(|area| point_in_drawn(&area, child_cumulative, point))
-            .filter(|local| {
-                dom.output::<elidex_plugin::InlineClientRects>(entity)
-                    .is_none_or(|rects| rects.0.iter().any(|rect| rect.contains(*local)))
-            })
+        if let Some(index) = index {
+            inline_hit(dom, entity, index, pass, point, &ctx, transform_box)
+        } else {
+            // Invert the transform once. A multi-line inline can have gaps in
+            // the union of its line fragments (CSS 2 §9.5, CSSOM View §6).
+            border_box
+                .and_then(|area| point_in_drawn(&area, child_cumulative, point))
+                .filter(|local| {
+                    dom.output::<elidex_plugin::InlineClientRects>(entity)
+                        .is_none_or(|rects| rects.0.iter().any(|rect| rect.contains(*local)))
+                })
+        }
     };
     if let Some((matrix, _)) = outside {
         // Without fragments its content can be in other columns than the box.
@@ -243,7 +403,7 @@ fn hit_test_box(
             && !is_clipped(dom, entity, &pass.missed)
             && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
     }) {
-        pass.result = Some(HitTestResult { entity, point });
+        pass.result = Some(BoxHit { entity, point });
     }
     let around = outside.map_or(pass.missed.len(), |(_, missed)| missed);
     pass.missed.truncate(around);
@@ -252,6 +412,9 @@ fn hit_test_box(
         pass.missed.push(entity);
     }
 
+    if clip.is_some() {
+        child_cumulative = pass.enter_scroll(dom, entity, child_cumulative);
+    }
     let child_ctx = TransformContext {
         cumulative: child_cumulative,
         perspective: transform_box.map_or(Perspective::default(), |(area, style)| {

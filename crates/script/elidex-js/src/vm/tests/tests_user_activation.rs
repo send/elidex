@@ -7,11 +7,9 @@ use std::time::Instant;
 
 use elidex_ecs::{EcsDom, TRANSIENT_ACTIVATION_DURATION};
 use elidex_plugin::parse_sandboxing_directive;
-use elidex_script_session::{
-    NavigationRequest, NavigationType, OpenTabRequest, SessionCore, WindowOpenIntent,
-};
+use elidex_script_session::{NavigationType, OpenTabRequest, SessionCore, WindowOpenIntent};
 
-use super::super::test_helpers::{bind_vm, with_bound_vm};
+use super::super::test_helpers::{bind_vm, take_navigation, take_requests, with_bound_vm};
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -60,17 +58,13 @@ fn with_loading_document(f: impl FnOnce(&mut Vm)) {
     );
 }
 
-fn take_nav(vm: &mut Vm) -> Option<NavigationRequest> {
-    vm.inner.navigation.pending_navigation.take()
-}
-
 /// The history handling that `script` requests.
 fn nav_type(script: &str, activation: Activation) -> NavigationType {
     let mut requested = None;
     with_loading_document(|vm| {
         activate(vm, activation);
         vm.eval(script).unwrap();
-        requested = take_nav(vm).map(|nav| nav.nav_type);
+        requested = take_navigation(vm).map(|nav| nav.nav_type);
     });
     requested.unwrap()
 }
@@ -123,7 +117,7 @@ fn open_top_by_user_activation_needs_the_activation() {
             activate(vm, activation);
             let result = vm.eval("window.open('/x', '_top')").unwrap();
             assert!(matches!(result, JsValue::Null), "{activation:?}");
-            let nav = take_nav(vm);
+            let nav = take_navigation(vm);
             assert_eq!(
                 nav.as_ref().map(|nav| nav.url.as_str()),
                 expected,
@@ -132,7 +126,6 @@ fn open_top_by_user_activation_needs_the_activation() {
             if let Some(nav) = nav {
                 assert_eq!(nav.nav_type, NavigationType::Push);
             }
-            assert!(vm.inner.navigation.pending_window_open.is_empty());
         });
     }
 }
@@ -144,14 +137,14 @@ fn an_open_consumes_the_activation_before_it_returns() {
         activate(vm, Activation::Now);
         vm.eval("window.open('/x'); location.href = '/y'").unwrap();
         assert!(!is_active(vm));
-        let opens: Vec<_> = vm.inner.navigation.pending_window_open.drain(..).collect();
+        let requests = take_requests(vm);
         assert_eq!(
-            opens,
+            requests.opens,
             [WindowOpenIntent::Popup(OpenTabRequest {
                 url: "https://example.com/x".to_string()
             })]
         );
-        let nav = take_nav(vm).unwrap();
+        let nav = requests.navigation.unwrap();
         assert_eq!(nav.url, "https://example.com/y");
         assert_eq!(nav.nav_type, NavigationType::Replace);
     });

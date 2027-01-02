@@ -12,11 +12,11 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_dom_api::ParserBases;
-use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
+use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch, UrlEnvironment};
 use elidex_net::broker::{FetchEvent, NetworkHandle, NetworkRetirement, RetirementRegistration};
 use url::Url;
 
-use crate::loader::{display_reference, is_ok_status};
+use crate::loader::{display_parsed, is_ok_status};
 use crate::resource::{extract_image_sources, ImageSource};
 use cpu::{Event, Input, Task};
 use transport::Transport;
@@ -43,8 +43,8 @@ struct Parsed<'a> {
     sources: &'a [ImageSource],
     batch: ParsedImageBatch,
     next: usize,
-    /// Each reference that did not parse, with the base it did not parse against.
-    invalid: HashSet<(*const Url, &'a str)>,
+    /// Each reference that did not parse, with the environment it did not parse in.
+    invalid: HashSet<(*const UrlEnvironment, &'a str)>,
 }
 
 impl<'a> Parsed<'a> {
@@ -78,8 +78,9 @@ impl InputRows for Parsed<'_> {
         let source = &self.sources[driver.rows[row].representative];
         self.bases
             .for_element(dom, source.entity)
-            .join(&source.src)
+            .parse(&source.src)
             .expect("previously resolved")
+            .into_url()
     }
 }
 
@@ -282,7 +283,10 @@ impl Driver {
 
     fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
         if url.scheme() == "data" {
-            self.enqueue(row, Input::Local(url));
+            match main.admit_data(elidex_net::make_get_request(url)) {
+                Ok(data) => self.enqueue(row, Input::Local(data)),
+                Err(error) => self.failures.push((row, error.to_string())),
+            }
         } else if !self.transport.submit(main, row, url) {
             self.failures
                 .push((row, self.transport.submission_error().into()));
@@ -293,13 +297,15 @@ impl Driver {
         let i = parsed.next;
         parsed.next += 1;
         let source = &parsed.sources[i];
-        let base = parsed.bases.for_element(dom, source.entity);
-        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, base, &source.src)
+        let environment = parsed.bases.for_element(dom, source.entity);
+        let Ok(work) =
+            dom.bind_parsed_image(&parsed.batch, source.entity, environment, &source.src)
         else {
-            if parsed.invalid.insert((Arc::as_ptr(base), &source.src)) {
+            let reference = (Arc::as_ptr(environment), source.src.as_str());
+            if parsed.invalid.insert(reference) {
                 tracing::warn!(
                     "Failed to fetch image {}: invalid reference",
-                    display_reference(base, &source.src)
+                    display_parsed(environment.parse(&source.src))
                 );
             }
             return;
@@ -433,7 +439,8 @@ pub(super) fn load_images(
         }
         let source = &sources[row.representative];
         let failed = dom.image_dimensions(source.entity).is_none();
-        let reference = || display_reference(bases.for_element(dom, source.entity), &source.src);
+        let environment = bases.for_element(dom, source.entity);
+        let reference = || display_parsed(environment.parse(&source.src));
         if let Some(status) = row.http_error {
             let outcome = if failed {
                 "Failed to decode image"

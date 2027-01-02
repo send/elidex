@@ -3,17 +3,21 @@
 use std::sync::OnceLock;
 
 use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
+use elidex_plugin::DomString;
 
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
 };
-use crate::radio_group::is_radio_missing;
+use crate::radio_group::{group_is_checked, is_radio_missing};
 use crate::{FormControlKind, FormControlState};
+
+mod custom_message;
+
+pub use custom_message::set_custom_validity;
+use custom_message::{custom_message, CustomValidityMessage};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
 /// This predicate drives willValidate and the checks in §§4.10.21.2–3.
-/// It excludes submit buttons and misses the datalist ancestor rule
-/// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
 /// A disabled control can still have a custom error. ValidityState getters
 /// therefore read the constraints independently of this predicate.
 #[must_use]
@@ -25,7 +29,14 @@ pub fn is_constraint_validation_candidate(
     if !state.kind.is_submittable() {
         return false;
     }
-    if state.disabled {
+    // HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar a button that does not submit.
+    // The kind alone does not tell: a `button` with `command`, or a child of a
+    // `select`, has the submit button kind and does not submit.
+    if matches!(
+        state.kind,
+        FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
+    ) && !crate::is_submit_button(dom, entity)
+    {
         return false;
     }
     if matches!(state.kind, FormControlKind::Hidden) {
@@ -37,7 +48,7 @@ pub fn is_constraint_validation_candidate(
     if state.readonly && (state.kind.readonly_applies() || is_input()) {
         return false;
     }
-    !crate::is_fieldset_disabled(entity, dom)
+    !crate::is_effectively_disabled(dom, entity) && !crate::has_datalist_ancestor(dom, entity)
 }
 
 /// Single-address validation regex from HTML §4.10.5.1.5, Email state.
@@ -75,8 +86,6 @@ pub struct ValidityState {
     pub bad_input: bool,
     /// A custom validity message has been set via `setCustomValidity()`.
     pub custom_error: bool,
-    /// Custom error message (set via `setCustomValidity`).
-    pub custom_error_message: String,
 }
 
 impl ValidityState {
@@ -95,13 +104,10 @@ impl ValidityState {
             && !self.custom_error
     }
 
-    /// HTML §4.10.21.3 validationMessage step 2 for validation candidates.
-    /// VM-defined priority for simultaneous failures, with the custom message first.
-    #[must_use]
-    pub fn message(&self, kind: FormControlKind) -> &str {
-        if self.custom_error {
-            &self.custom_error_message
-        } else if self.bad_input {
+    /// The message for a constraint other than the custom error, empty if the
+    /// control satisfies them all. VM-defined priority for simultaneous failures.
+    fn message(&self, kind: FormControlKind) -> &'static str {
+        if self.bad_input {
             "Enter a value in the requested format."
         } else if self.value_missing {
             "Fill in this field or make a selection."
@@ -129,9 +135,55 @@ impl ValidityState {
     }
 }
 
+/// The validity state of an element with the constraint validation API, with or
+/// without a form state. Without one only the custom error can hold.
+#[must_use]
+pub fn validity(dom: &EcsDom, element: Entity) -> ValidityState {
+    if let Ok(state) = dom.world().get::<&FormControlState>(element) {
+        return validate_control(&state, element, dom);
+    }
+    let mut validity = ValidityState::default();
+    check_custom_error(&mut validity, dom, element);
+    validity
+}
+
+/// The `validationMessage` of an element (HTML §4.10.21.3): empty unless it is a
+/// candidate for constraint validation that does not satisfy its constraints. The
+/// custom validity error message comes before the built-in messages.
+#[must_use]
+pub fn validation_message(dom: &EcsDom, element: Entity) -> DomString {
+    let Ok(state) = dom.world().get::<&FormControlState>(element) else {
+        return DomString::default();
+    };
+    if !is_constraint_validation_candidate(&state, element, dom) {
+        return DomString::default();
+    }
+    custom_message(dom, element).unwrap_or_else(|| {
+        validate_control(&state, element, dom)
+            .message(state.kind)
+            .into()
+    })
+}
+
+fn check_custom_error(validity: &mut ValidityState, dom: &EcsDom, element: Entity) {
+    validity.custom_error = dom.world().get::<&CustomValidityMessage>(element).is_ok();
+}
+
 /// Validate a form control and return its validity state.
 #[must_use]
 pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) -> ValidityState {
+    validate_group_member(state, entity, dom, || group_is_checked(dom, entity, state))
+}
+
+/// [`validate_control`] for a caller that knows the radio button groups. For a radio
+/// button `group_is_checked` tells whether another member of its group is checked.
+#[must_use]
+pub fn validate_group_member(
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+    group_is_checked: impl FnOnce() -> bool,
+) -> ValidityState {
     let mut validity = ValidityState::default();
 
     // Check kind-specific constraints before the shared custom error check.
@@ -144,7 +196,13 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_text_constraints(&mut validity, state, entity, dom);
         }
         FormControlKind::Select => {
-            check_required_select(&mut validity, state);
+            // An `input` has this kind through `type=select-one`, and has no options.
+            validity.value_missing = state.required
+                && if dom.matches_element_name(entity, ElementNameQuery::Html("select")) {
+                    crate::select_is_missing(dom, entity)
+                } else {
+                    state.value.is_empty()
+                };
         }
         FormControlKind::Email => {
             check_text_constraints(&mut validity, state, entity, dom);
@@ -173,7 +231,7 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
         // HTML §4.10.5.1.15.
         FormControlKind::Checkbox => validity.value_missing = state.required && !state.checked,
         FormControlKind::Radio => {
-            validity.value_missing = is_radio_missing(dom, entity, state);
+            validity.value_missing = is_radio_missing(state, group_is_checked);
         }
         FormControlKind::Range => {
             // Range writes attempt to correct underflow, overflow and step
@@ -198,12 +256,7 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
     // HTML §§4.10.21.1 and 4.10.21.3: a nonempty message sets customError.
     // valid is true only when all ten error flags are false. Clearing the
     // message therefore leaves the control invalid if another flag is set.
-    if let Some(msg) = state.custom_validity_message.as_deref() {
-        if !msg.is_empty() {
-            validity.custom_error = true;
-            validity.custom_error_message = msg.to_string();
-        }
-    }
+    check_custom_error(&mut validity, dom, entity);
 
     validity
 }
@@ -233,9 +286,8 @@ fn check_required(
     // inputs and textarea. Other control kinds have their own missing rules.
     if state.required
         && state.value.is_empty()
-        && !state.disabled
         && !(state.readonly && state.kind.readonly_applies())
-        && !crate::is_fieldset_disabled(entity, dom)
+        && !crate::is_effectively_disabled(dom, entity)
     {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
@@ -243,21 +295,22 @@ fn check_required(
 }
 
 fn check_length(validity: &mut ValidityState, state: &FormControlState) {
-    // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
-    // scalars, undercounting astral characters (#11-form-length-utf16-units).
-    let char_count = state.char_count;
+    // Both apply to a dirty value that a user edit was the last to change.
+    if !state.user_edited {
+        return;
+    }
+    if state.minlength.is_none() && state.maxlength.is_none() {
+        return;
+    }
+    let length = state.api_value_length();
     if let Some(min) = state.minlength {
-        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
-        // A script assignment can also set dirty_value (#11-form-length-user-edit).
-        if state.dirty_value && !state.value.is_empty() && char_count < min {
-            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
+        if length != 0 && length < min {
+            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, length, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
-        // HTML §4.10.19.3 also requires a dirty value last changed by a user
-        // edit. This check uses length alone (#11-form-length-user-edit).
-        if char_count > max {
+        if length > max {
             validity.too_long = true;
         }
     }
@@ -374,32 +427,6 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     if let Some(hi) = max {
         if val > hi {
             validity.range_overflow = true;
-        }
-    }
-}
-
-/// Check whether a required select is missing a selection.
-///
-/// HTML §4.10.7: a required select is missing if no option is selected or
-/// its only selected option is the placeholder label option. That placeholder
-/// is the first option, with an empty value, at display size 1 and with no
-/// intervening optgroup. This check also flags a selected non-placeholder
-/// option when the control's value is empty.
-fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
-    if !state.required {
-        return;
-    }
-    if state.value.is_empty() {
-        validity.value_missing = true;
-        return;
-    }
-    // This first-option check omits display size, optgroup ancestry, and
-    // whether another option is also selected.
-    if state.selected_index == 0 {
-        if let Some(first) = state.options.first() {
-            if first.value.is_empty() {
-                validity.value_missing = true;
-            }
         }
     }
 }

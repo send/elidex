@@ -30,7 +30,8 @@ fn a_target_that_a_load_listener_observes_gets_one_update() {
              { threshold: 0.5 }).observe(document.getElementById('t')));
          document.body.appendChild(f);",
     );
-    // The insertion, then the load.
+    // The insertion, child completion, then notification of the parent.
+    turn(&mut state);
     turn(&mut state);
     assert_eq!(number(&mut state.pipeline, "n"), 0.0);
     take_updates(&mut state);
@@ -206,7 +207,7 @@ fn a_scroll_by_script_of_a_frame_updates_the_frame_once() {
 
     assert_eq!(take_updates(&mut state), (0, 1));
     assert!(child(&mut state, "f").display_list.iter().any(|item| {
-        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset }
+        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset, .. }
             if scroll_offset.y == 100.0)
     }));
     turn(&mut state);

@@ -14,6 +14,7 @@
 use super::super::value::ObjectId;
 use super::super::VmInner;
 
+use super::modules::ModuleMarker;
 use super::roots::{mark_roots, GcRoots};
 use super::sweep::{invalidate_ics, sweep_objects, sweep_upvalues};
 use super::trace::trace_work_list;
@@ -32,6 +33,7 @@ impl VmInner {
         resize_marks(&mut self.gc_upvalue_marks, self.upvalues.len());
         clear_marks(&mut self.gc_object_marks);
         clear_marks(&mut self.gc_upvalue_marks);
+        let mut module_marks = self.modules.take_marks();
 
         // Snapshot live CSSOM rule_ids (per `<style>` entity) from the
         // bound session so the mark-roots fan-out for the rule-keyed
@@ -96,6 +98,10 @@ impl VmInner {
                 self.promise_prototype,
                 self.generator_prototype,
                 self.event_target_prototype,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                self.xhr.upload_prototype,
+                #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+                None,
                 self.node_prototype,
                 self.element_prototype,
                 self.window_prototype,
@@ -263,6 +269,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.blob_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.file_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 // 42 + 2 (HTMLCollection + NodeList, PR5b §C3) = 44.
@@ -826,6 +836,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.html_unknown_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.html_data_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
@@ -1294,16 +1308,17 @@ impl VmInner {
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
             idb_request_states: &self.idb_request_states,
-            #[cfg(feature = "engine")]
-            dispatched_events: &self.dispatched_events,
         };
 
         self.gc_work_list.clear();
+        let mut modules =
+            ModuleMarker::new(&self.modules, &self.compiled_functions, &mut module_marks);
 
         mark_roots(
             &roots,
             &mut self.gc_object_marks,
             &mut self.gc_upvalue_marks,
+            &mut modules,
             &mut self.gc_work_list,
         );
 
@@ -1316,8 +1331,7 @@ impl VmInner {
         // back — so a GC mid-listener would otherwise sweep a promise still
         // owed to the loop.  A no-op (empty maps) outside that window.  The
         // event objects themselves are `ObjectKind::Event`, rooted via the
-        // operand stack + `dispatched_events`; only their side-store promises
-        // need this explicit root.
+        // value stack; only their side-store promises need this explicit root.
         #[cfg(feature = "engine")]
         {
             let marks = &mut self.gc_object_marks;
@@ -1475,6 +1489,8 @@ impl VmInner {
 
         let weak = trace_work_list(
             roots.objects,
+            #[cfg(test)]
+            self.gc_every_allocation,
             roots.upvalues,
             &self.private_elements,
             #[cfg(feature = "engine")]
@@ -1559,6 +1575,7 @@ impl VmInner {
             io_bindings_ref,
             &mut self.gc_object_marks,
             &mut self.gc_upvalue_marks,
+            &mut modules,
             &mut self.gc_work_list,
         );
 
@@ -1584,6 +1601,7 @@ impl VmInner {
             &mut self.free_upvalues,
             &self.gc_upvalue_marks,
         );
+        self.modules.sweep(module_marks);
 
         // 4. Side-store prune (`prune.rs`).
         #[cfg(feature = "engine")]

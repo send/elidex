@@ -133,7 +133,7 @@ fn ut9w_walker_enters_contents_and_shadow_trees_in_order() {
 // ---- U-T12 (red, SQ-18): a foreign <frameset> of the initial document is an ordinary element ----
 #[test]
 fn ut12_bind_treats_svg_frameset_as_an_ordinary_element() {
-    let parsed = elidex_html_parser::parse_html(
+    let parsed = elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE,
         "<!DOCTYPE html><html><head></head><body><svg><frameset onfocus=A></frameset></svg></body></html>",
     );
     let (mut dom, doc) = (parsed.dom, parsed.document);
@@ -143,7 +143,7 @@ fn ut12_bind_treats_svg_frameset_as_an_ordinary_element() {
     let frameset = only_child(&dom, svg);
     assert_eq!(
         (
-            dom.with_tag_name(frameset, |t| t.map(str::to_owned)),
+            dom.classify_known_element(frameset, |_, name| name.to_owned()),
             dom.namespace_of(frameset)
         ),
         (Some("frameset".to_owned()), Namespace::Svg),
@@ -500,7 +500,11 @@ fn ut9_fragment_walk_set() {
             "<!DOCTYPE html><html><head><title>t</title></head><body>{markup}</body></html>"
         );
         assert_eq!(
-            elidex_html_parser::parse_strict(document.as_str()).is_ok(),
+            elidex_html_parser::parse_strict(
+                elidex_html_parser::ParseDocumentOptions::PAGE,
+                document.as_str()
+            )
+            .is_ok(),
             strict,
             "control: {tier}: the strict parser accepts the markup or not"
         );
@@ -511,7 +515,7 @@ fn ut9_fragment_walk_set() {
         append(&mut dom, body, context);
         let options = ParseFragmentOptions {
             allow_declarative_shadow: true,
-            ..ParseFragmentOptions::default()
+            ..ParseFragmentOptions::new(false)
         };
         let roots = elidex_html_parser::parse_fragment_progressive_checked(
             markup.as_str(),
@@ -561,7 +565,7 @@ fn ut9_fragment_walk_set() {
                 (is_marked(&dom, e), entry(&dom, e, "click")),
                 (true, raw("A")),
                 "{tier}: step 2: {:?}",
-                dom.with_tag_name(e, |t| t.map(str::to_owned))
+                dom.classify_known_element(e, |_, name| name.to_owned())
             );
         }
         assert_eq!(
@@ -592,12 +596,13 @@ fn ut9_v_fragment_body_follows_the_context_document() {
             "<body onfocus=\"B\" onhashchange=\"C\">",
             context,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         )
         .expect("the fragment parses");
         let body = *roots.last().expect("a root");
         assert_eq!(
-            dom.with_tag_name(body, |t| t.map(str::to_owned)).as_deref(),
+            dom.classify_known_element(body, |_, name| name.to_owned())
+                .as_deref(),
             Some("body"),
             "control: {owner}"
         );
@@ -627,5 +632,14 @@ fn ut9_v_fragment_body_follows_the_context_document() {
             (Entry::Absent, Entry::Absent),
             "U-T9 (v): {owner}: body"
         );
+    }
+}
+
+#[test]
+fn uppercase_html_names_do_not_delegate_to_window() {
+    let mut dom = EcsDom::new();
+    for local in ["BODY", "FRAMESET"] {
+        let node = dom.create_element_ownerless_fixture(local, Attributes::default());
+        assert!(!super::is_body_or_frameset(&dom, node));
     }
 }

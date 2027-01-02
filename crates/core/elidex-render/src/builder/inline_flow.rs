@@ -8,7 +8,7 @@
 //! [`super::inline::emit_inline_runs`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
+use elidex_ecs::{Entity, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
@@ -22,6 +22,7 @@ use super::inline::{
     emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, InlineGroups,
     StyledTextSegment,
 };
+use super::text::shape_segment;
 use super::{bidi_visual_order, walk, PaintContext};
 
 /// Whether a persisted [`InlineFragment`] belongs to the page currently being
@@ -53,7 +54,7 @@ pub(super) fn fragment_matches_page(frag: &InlineFragment, expected: Option<u32>
 /// i.e. the writing mode layout used when projecting these coordinates (the caller
 /// reads it from the parent, not per member):
 /// - **horizontal**: `inline_start` = physical x, `block_start` = physical line top.
-/// - **vertical**: `block_start`/`block_size` give the glyph-column center x;
+/// - **vertical**: `block_start` + `baseline` = the glyph-column center x;
 ///   `inline_start` = physical y (pen top). `text_orientation` selects the shaping.
 ///
 /// **Bidi (UAX #9 L2)**: layout persists each line's `Text` runs in **logical**
@@ -92,8 +93,12 @@ pub(super) fn emit_inline_flow(
     in_transform: bool,
 ) {
     let first = run[0];
-    let vertical = !writing_mode.is_horizontal();
-    let orient = vertical_text_orientation(writing_mode, text_orientation);
+    let style = FlowStyle {
+        parent,
+        writing_mode,
+        orient: vertical_text_orientation(writing_mode, text_orientation),
+        direction,
+    };
     // On the paged path, paint only the fragment(s) belonging to this page
     // (`expected_generation`); off it (`None`), paint every fragment — a
     // non-fragmented flow has exactly one (generation 0). The matching
@@ -101,6 +106,7 @@ pub(super) fn emit_inline_flow(
     let expected = ctx.expected_generation;
     let dom = ctx.dom;
     let mut groups = InlineGroups::default();
+    let mut backgrounds = super::paint::InlineBackgrounds::default();
     let in_columns = !ctx.columns.effects.is_empty();
     let mut atomics = Vec::new();
     let paint_atomic = |ctx: &mut PaintContext, atomic| {
@@ -130,69 +136,14 @@ pub(super) fn emit_inline_flow(
         }
         let mut tree = FragmentPaint::for_fragment(ctx, parent, run, fragment, &mut groups);
         let start = atomics.len();
-        for line in &fragment.lines {
-            let text_runs = split_runs(&line.runs, &mut atomics);
-            if !vertical {
-                count_high_line(dom, line, &text_runs);
-            }
-            let fonts = ctx.output.font_db;
-            let order = visual_order(&text_runs, direction);
-            let mut emit = |entity, text: &str, cursor: &mut f32| {
-                groups.path_to(dom, parent, Some(entity));
-                let dl = if let Some(tree) = &mut tree {
-                    tree.text(parent, &groups.path)
-                } else {
-                    groups.switch(|item| ctx.opacity_boundary(item));
-                    &mut *ctx.dl
-                };
-                emit_flow_text_run(
-                    dom,
-                    entity,
-                    text,
-                    cursor,
-                    vertical,
-                    orient,
-                    line.block_start,
-                    line.block_size,
-                    line.justify_word_spacing,
-                    fonts,
-                    dl,
-                );
-            };
-            if let Some(order) = order {
-                // The line needs reorder: paint runs in visual order from the line's
-                // visual inline-start, the shared cursor advancing by each run's shaped
-                // width (exactly the legacy `emit_styled_segments` loop, now per line).
-                //
-                // justify + bidi LIMITATION: this branch re-derives positions from a
-                // fresh visual-order cursor (it must — the runs paint in visual, not
-                // logical, order), so it discards layout's baked between-run `cum` and
-                // re-accrues the justify expansion at *visually*-adjacent boundaries via
-                // `justify_word_spacing`. For a single-direction line (pure RTL) that
-                // matches (visual order = reversed logical, same word pairs), but for a
-                // MIXED-direction justified line the expanded gaps can land between
-                // different word pairs than layout measured. Full justify-through-bidi
-                // fidelity (carry the per-run cumulative offsets through the reorder) is
-                // part of the deferred UBA program, slot `#11-bidi-full-uba-fidelity`.
-                let line_start = text_runs
-                    .iter()
-                    .map(|&(_, _, inline_start)| inline_start)
-                    .fold(f32::INFINITY, f32::min);
-                let mut cursor = line_start;
-                for &vi in &order {
-                    let (entity, text, _) = text_runs[vi];
-                    emit(entity, text, &mut cursor);
-                }
-            } else {
-                // Logical order (LTR fast path, single RTL run, or empty line): paint
-                // each run at its baked logical `inline_start` — unchanged behavior, no
-                // LTR regression. The cursor is reset per run (positions are absolute).
-                for &(entity, text, inline_start) in &text_runs {
-                    let mut cursor = inline_start;
-                    emit(entity, text, &mut cursor);
-                }
-            }
-        }
+        style.emit_lines(
+            ctx,
+            fragment,
+            tree.as_mut(),
+            &mut groups,
+            &mut backgrounds,
+            &mut atomics,
+        );
         let last = index == flow.fragments.len();
         drop(flow);
         groups.close(|item| ctx.opacity_boundary(item));
@@ -210,39 +161,181 @@ pub(super) fn emit_inline_flow(
     }
 }
 
-fn count_high_line(
-    dom: &EcsDom,
-    line: &elidex_ecs::InlineFlowLine,
-    text_runs: &[(Entity, &str, f32)],
+struct FlowStyle {
+    parent: Entity,
+    writing_mode: WritingMode,
+    orient: TextOrientation,
+    direction: Direction,
+}
+
+impl FlowStyle {
+    fn emit_lines(
+        &self,
+        ctx: &mut PaintContext,
+        fragment: &InlineFragment,
+        mut tree: Option<&mut FragmentPaint>,
+        groups: &mut InlineGroups,
+        backgrounds: &mut super::paint::InlineBackgrounds,
+        atomics: &mut Vec<Entity>,
+    ) {
+        let Self {
+            parent,
+            writing_mode,
+            orient,
+            direction,
+        } = *self;
+        let vertical = !writing_mode.is_horizontal();
+        let dom = ctx.dom;
+        let canvas_source = ctx.canvas_source;
+        backgrounds.begin_fragment();
+        for line in &fragment.lines {
+            let fonts = ctx.output.font_db;
+            let mut cached_style = None;
+            visit_line(line, direction, atomics, |entity, item| {
+                // The box start and its first text run usually share a style.
+                if !matches!(&cached_style, Some((owner,_)) if *owner == entity) {
+                    let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
+                        return;
+                    };
+                    cached_style = Some((entity, style));
+                }
+                let Some((_, style)) = &cached_style else {
+                    return;
+                };
+                if matches!(item, LineItem::Background(_)) {
+                    if canvas_source == Some(entity)
+                        || !super::paint::InlineBackgrounds::eligible(style)
+                        || !super::paint::InlineBackgrounds::in_run(dom, parent, entity)
+                    {
+                        return;
+                    }
+                    if style.background_color.a == 0 && style.background_lists.is_none() {
+                        let _ = backgrounds.layers(entity, &mut ctx.output);
+                        return;
+                    }
+                }
+                groups.path_to(dom, parent, Some(entity));
+                let buffered = if let Some(tree) = tree.as_deref_mut() {
+                    Some(tree.text(parent, &groups.path))
+                } else {
+                    groups.switch(|item| ctx.opacity_boundary(item));
+                    None
+                };
+                let dl = buffered.unwrap_or(&mut *ctx.dl);
+                let (text, cursor, baseline) = match item {
+                    LineItem::Text(text, cursor, baseline) => (text, cursor, baseline),
+                    LineItem::Background(piece) => {
+                        backgrounds.paint(
+                            dom,
+                            entity,
+                            piece,
+                            style,
+                            writing_mode,
+                            fragment,
+                            &mut ctx.output,
+                            dl,
+                        );
+                        return;
+                    }
+                };
+                emit_flow_text_run(
+                    style,
+                    entity,
+                    text,
+                    cursor,
+                    vertical,
+                    orient,
+                    line.block_start + baseline,
+                    line.justify_word_spacing,
+                    fonts,
+                    dl,
+                );
+            });
+        }
+    }
+}
+
+enum LineItem<'a> {
+    Background(usize),
+    Text(&'a str, &'a mut f32, f32),
+}
+
+/// Visit backgrounds and text in paint order. Atomic boxes are collected for
+/// traversal once the borrow of the stored flow has ended.
+fn visit_line(
+    line: &InlineFlowLine,
+    direction: Direction,
+    atomics: &mut Vec<Entity>,
+    mut emit: impl FnMut(Entity, LineItem<'_>),
 ) {
-    let Some(&(entity, _, left)) = text_runs.first() else {
-        return;
-    };
-    let font = dom
-        .world()
-        .get::<&elidex_plugin::ComputedStyle>(entity)
-        .map_or(0.0, |style| style.font_size);
-    elidex_plugin::tally::text_line(
-        || dom.with_tag_name(entity, |tag| tag.unwrap_or("other").to_owned()),
-        [left, line.block_start, line.block_size, font],
-    );
+    let text_runs = split_runs(&line.runs, atomics);
+    let order = visual_order(&text_runs, direction);
+    if let Some(order) = order {
+        // The line needs reorder: paint runs in visual order from the line's
+        // visual inline-start, the shared cursor advancing by each run's shaped
+        // width (exactly the legacy `emit_styled_segments` loop, now per line).
+        //
+        // justify + bidi LIMITATION: this branch re-derives positions from a
+        // fresh visual-order cursor (it must — the runs paint in visual, not
+        // logical, order), so it discards layout's baked between-run `cum` and
+        // re-accrues the justify expansion at *visually*-adjacent boundaries via
+        // `justify_word_spacing`. For a single-direction line (pure RTL) that
+        // matches (visual order = reversed logical, same word pairs), but for a
+        // MIXED-direction justified line the expanded gaps can land between
+        // different word pairs than layout measured. Full justify-through-bidi
+        // fidelity (carry the per-run cumulative offsets through the reorder) is
+        // part of the deferred UBA program, slot `#11-bidi-full-uba-fidelity`.
+        let line_start = text_runs
+            .iter()
+            .map(|&(_, _, inline_start, _)| inline_start)
+            .fold(f32::INFINITY, f32::min);
+        let mut cursor = line_start;
+        for &vi in &order {
+            let (entity, text, _, baseline) = text_runs[vi];
+            emit(entity, LineItem::Text(text, &mut cursor, baseline));
+        }
+    } else {
+        // Logical order (LTR fast path, single RTL run, or empty line): paint
+        // each run at its baked logical `inline_start` — unchanged behavior, no
+        // LTR regression. The cursor is reset per run (positions are absolute).
+        let mut starts = line.boxes.iter().filter(|b| !b.geometry_only).peekable();
+        for (index, member) in line.runs.iter().enumerate() {
+            while let Some(start) = starts.next_if(|start| start.before_run == index) {
+                emit(start.element, LineItem::Background(start.fragment));
+            }
+            if let InlineFlowRun::Text {
+                entity,
+                text,
+                inline_start,
+                baseline,
+            } = member
+            {
+                let mut cursor = *inline_start;
+                emit(*entity, LineItem::Text(text, &mut cursor, *baseline));
+            }
+        }
+        for start in starts {
+            emit(start.element, LineItem::Background(start.fragment));
+        }
+    }
 }
 
 fn split_runs<'a>(
     runs: &'a [InlineFlowRun],
     atomics: &mut Vec<Entity>,
-) -> Vec<(Entity, &'a str, f32)> {
+) -> Vec<(Entity, &'a str, f32, f32)> {
     // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
     // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
     // atomics are NOT in the reorder adapter, they paint at their baked box).
-    let mut text_runs: Vec<(Entity, &str, f32)> = Vec::new();
+    let mut text_runs = Vec::new();
     for run in runs {
         match run {
             InlineFlowRun::Text {
                 entity,
                 text,
                 inline_start,
-            } => text_runs.push((*entity, text.as_str(), *inline_start)),
+                baseline,
+            } => text_runs.push((*entity, text.as_str(), *inline_start, *baseline)),
             InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
         }
     }
@@ -370,17 +463,20 @@ impl FragmentPaint {
 // `bidi_visual_order` — from `Text` runs ONLY (atomics excluded → no
 // cross-type index confusion) — and reorder unless the result is still
 // identity (e.g. a single run, or no actual L2 swap).
-fn visual_order(text_runs: &[(Entity, &str, f32)], direction: Direction) -> Option<Vec<usize>> {
+fn visual_order(
+    text_runs: &[(Entity, &str, f32, f32)],
+    direction: Direction,
+) -> Option<Vec<usize>> {
     let needs_bidi = direction == Direction::Rtl
         || text_runs
             .iter()
-            .any(|&(_, text, _)| elidex_text::text_has_rtl(text));
+            .any(|&(_, text, ..)| elidex_text::text_has_rtl(text));
     needs_bidi
         .then(|| {
             let adapter: Vec<(String, usize)> = text_runs
                 .iter()
                 .enumerate()
-                .map(|(i, (_, text, _))| ((*text).to_string(), i))
+                .map(|(i, (_, text, ..))| ((*text).to_string(), i))
                 .collect();
             bidi_visual_order(&adapter, direction)
         })
@@ -390,42 +486,37 @@ fn visual_order(text_runs: &[(Entity, &str, f32)], direction: Direction) -> Opti
 /// Paint one `InlineFlow` `Text` run at `cursor` (the inline-axis pen), advancing it
 /// by the run's shaped width. Shared by the converged `emit_inline_flow` identity
 /// (per-run baked `inline_start`) and reorder (shared accumulating cursor) branches.
-/// `block_start`/`block_size` give the line's cross-axis geometry: horizontal → line
-/// top; vertical → glyph-column center x. The run's `text-transform` was applied by
+/// `baseline` is on the block axis, from layout: horizontal → y of the alphabetic
+/// baseline; vertical → glyph-column center x. The run's `text-transform` was applied by
 /// layout before measuring, so the persisted `text` is final — paint it verbatim
 /// (force the segment transform to `None` so the shared emit path does not
 /// re-transform; CSS Text 3 §2.1, render = paint-only).
 #[allow(clippy::too_many_arguments)]
 fn emit_flow_text_run(
-    dom: &EcsDom,
+    style: &ComputedStyle,
     entity: Entity,
     text: &str,
     cursor: &mut f32,
     vertical: bool,
     orient: TextOrientation,
-    block_start: f32,
-    block_size: f32,
+    baseline: f32,
     justify_word_spacing: f32,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
-    let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
-        return;
-    };
     // visibility: hidden text reserves its advance but is not painted — pass
     // `visible` to the emit so the shared reorder cursor still moves past a hidden
     // run (CSS 2.1 §11.2; the bidi-reorder branch shares one accumulating cursor).
     let visible = style.visibility == Visibility::Visible;
     // Style-only segment: the collapsed text comes from the flow member (`text`),
     // so the segment's own text field is unused.
-    let mut seg = StyledTextSegment::from_style(entity, String::new(), &style);
+    let mut seg = StyledTextSegment::from_style(entity, String::new(), style);
     seg.text_transform = TextTransform::None;
     if vertical {
         // Vertical text is start-aligned (no inter-word justification on the block
         // axis, CSS Text 3 §6.4) — layout always persists `justify_word_spacing = 0`
         // for vertical, so there is no value to thread into the vertical emit.
-        let center_x = block_start + block_size / 2.0;
-        emit_vertical_text_segment(text, &seg, orient, center_x, cursor, visible, font_db, dl);
+        emit_vertical_text_segment(text, &seg, orient, baseline, cursor, visible, font_db, dl);
     } else {
         // `text-align: justify` extra advance (CSS Text 3 §6.4), applied by
         // `place_glyphs` at each within-run word-separator cluster. In the identity
@@ -433,15 +524,9 @@ fn emit_flow_text_run(
         // `inline_start` (layout); in the bidi-reorder branch the shared cursor
         // re-accumulates it (the cursor advances by the justify-expanded run width) —
         // either way this one per-line value is all render needs.
-        emit_text_segment(
-            text,
-            &seg,
-            cursor,
-            block_start,
-            justify_word_spacing,
-            visible,
-            font_db,
-            dl,
-        );
+        let axis = elidex_text::ShapeAxis::Horizontal;
+        if let Some(shaped) = shape_segment(text, &seg, font_db, axis, justify_word_spacing) {
+            emit_text_segment(&shaped, &seg, cursor, baseline, visible, font_db, dl);
+        }
     }
 }

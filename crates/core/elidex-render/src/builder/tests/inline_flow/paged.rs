@@ -28,11 +28,16 @@ fn paged_consume_paints_only_matching_generation() {
     dom.world_mut().insert_one(
         text,
         InlineFlow {
+            column_vertical: None,
             fragments: vec![
                 InlineFragment {
+                    heads: std::collections::HashMap::new(),
                     generation: 1,
                     column: None,
                     lines: vec![InlineFlowLine {
+                        inline_end: 0.,
+                        inline_origin: 0.,
+                        boxes: elidex_ecs::InlineBoxStarts::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,
@@ -40,13 +45,18 @@ fn paged_consume_paints_only_matching_generation() {
                             entity: div,
                             text: "PageOne".to_string(),
                             inline_start: 0.0,
+                            baseline: run_ascent(),
                         }],
                     }],
                 },
                 InlineFragment {
+                    heads: std::collections::HashMap::new(),
                     generation: 2,
                     column: None,
                     lines: vec![InlineFlowLine {
+                        inline_end: 0.,
+                        inline_origin: 0.,
+                        boxes: elidex_ecs::InlineBoxStarts::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,
@@ -54,6 +64,7 @@ fn paged_consume_paints_only_matching_generation() {
                             entity: div,
                             text: "PageTwo".to_string(),
                             inline_start: 0.0,
+                            baseline: run_ascent(),
                         }],
                     }],
                 },
@@ -121,6 +132,9 @@ fn a_flow_of_another_page_is_not_a_missing_flow() {
         assert!(dom.append_child(div, text));
         if has_flow {
             let line = InlineFlowLine {
+                inline_origin: 0.,
+                inline_end: 0.0,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -128,14 +142,19 @@ fn a_flow_of_another_page_is_not_a_missing_flow() {
                     entity: div,
                     text: "one".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 }],
             };
             let fragments = vec![InlineFragment {
+                heads: std::collections::HashMap::new(),
                 generation: 1,
                 column: None,
                 lines: vec![line],
             }];
-            let flow = InlineFlow { fragments };
+            let flow = InlineFlow {
+                column_vertical: None,
+                fragments,
+            };
             dom.world_mut().insert_one(text, flow).unwrap();
         }
         let dl = second_page(&dom, div);

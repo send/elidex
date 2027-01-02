@@ -35,7 +35,7 @@
 //! Cross-tree submitter validation (`form="id"` attribute path) and
 //! `FormControlKind::Button` rejection (non-submit `type=button`) are
 //! covered at the Rust level in
-//! `crates/dom/elidex-form/src/submit.rs::tests` (`is_form_owner_*`
+//! `crates/dom/elidex-form/src/submit.rs::tests` (`form_owner_*`
 //! and `is_submit_button_*`).  JS-level coverage of the parser-path
 //! `form="id"` attribute scenario is now structurally feasible
 //! post-#208 (`FormControlReconciler::handle_insert` attaches
@@ -180,8 +180,7 @@ fn formdata_event_carries_populated_entries() {
 }
 
 // E-7 — Like the requestSubmit fixture above, this input is a direct
-// child of the form. Both exercise ordinary collection without a datalist
-// ancestor (HTML §4.10.22.4 step 5.1, #11-form-entry-datalist-ancestor).
+// child of the form.
 #[test]
 fn new_form_data_with_form_populates_entries() {
     let out = run("var f = document.createElement('form'); \
@@ -233,7 +232,7 @@ fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
 // E-10 — After skipping the navigation check, the VM sees novalidate
 // on the form and bypasses validation (HTML §§4.10.19.6 and 4.10.22.3
 // step 5.4). No button is passed, so the submitter.formNoValidate
-// branch is untested here (#11-form-requestsubmit-submitter-entry).
+// branch is untested here.
 #[test]
 fn request_submit_novalidate_skips_validation() {
     let out = run("var f = document.createElement('form'); \

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use elidex_css::media::ColorScheme;
 use elidex_plugin::Size;
-use elidex_script_session::HostDriver;
+use elidex_script_session::take_window_opens;
 
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::test_support::{
@@ -163,7 +163,8 @@ fn a_document_that_a_script_opens_in_a_changed_frame_is_built_at_its_new_box() {
             &mut state.pipeline,
             &format!("{change}; window.open('{target}', 'g')"),
         );
-        let opens = state.pipeline.runtime.take_pending_window_opens();
+        let opens = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+        assert_eq!(opens.len(), 1);
         super::navigation::route_window_opens(&mut state, opens);
         state.update_documents();
         assert_eq!(read(&mut state, ["first", "innerWidth"]), [500., 500.]);
@@ -436,7 +437,7 @@ fn a_frame_thread_is_told_each_new_size_once() {
     assert_eq!(told(&mut state, &style("display = ''")), []);
     let flat = told(&mut state, &style("height = '0'"));
     assert_eq!(flat, [Size::new(300., 0.)]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 /// What the document in a frame thread posts to its parent about its viewport.
@@ -476,7 +477,7 @@ fn a_document_in_a_frame_thread_is_built_at_its_box_and_told_of_a_change() {
         posts(&mut state, 2),
         ["resize:500x200:false", "change:500x200:false"]
     );
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 #[test]
@@ -492,5 +493,5 @@ fn a_document_in_a_frame_thread_of_a_hidden_page_is_told_once() {
         posts(&mut state, 2),
         ["resize:450x200:false", "change:450x200:false"]
     );
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }

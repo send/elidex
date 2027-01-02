@@ -23,7 +23,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     canonicalize_enumerated_attr, REFERRER_POLICY_INVALID_DEFAULT, REFERRER_POLICY_MISSING_DEFAULT,
     REFERRER_POLICY_VALUES,
 };
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::{ElementNameQuery, Entity};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
@@ -31,39 +31,58 @@ use super::super::{NativeFn, VmInner};
 use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
 
 /// HyperlinkElementUtils shared between HTML and SVG (HTML §4.6.5).
-pub(super) fn install_hyperlink_url_accessors(vm: &mut VmInner, proto_id: ObjectId) {
+pub(super) fn install_hyperlink_url_accessors<I: LinkInterface>(
+    vm: &mut VmInner,
+    proto_id: ObjectId,
+) {
     // Read-write accessors.  `origin` is read-only (no setter).
     let rw_pairs: [(&'static str, NativeFn, Option<NativeFn>); 10] = [
-        ("origin", hyperlink_get_origin, None),
+        ("origin", hyperlink_get_origin::<I>, None),
         (
             "protocol",
-            hyperlink_get_protocol,
-            Some(hyperlink_set_protocol),
+            hyperlink_get_protocol::<I>,
+            Some(hyperlink_set_protocol::<I>),
         ),
         (
             "username",
-            hyperlink_get_username,
-            Some(hyperlink_set_username),
+            hyperlink_get_username::<I>,
+            Some(hyperlink_set_username::<I>),
         ),
         (
             "password",
-            hyperlink_get_password,
-            Some(hyperlink_set_password),
+            hyperlink_get_password::<I>,
+            Some(hyperlink_set_password::<I>),
         ),
-        ("host", hyperlink_get_host, Some(hyperlink_set_host)),
+        (
+            "host",
+            hyperlink_get_host::<I>,
+            Some(hyperlink_set_host::<I>),
+        ),
         (
             "hostname",
-            hyperlink_get_hostname,
-            Some(hyperlink_set_hostname),
+            hyperlink_get_hostname::<I>,
+            Some(hyperlink_set_hostname::<I>),
         ),
-        ("port", hyperlink_get_port, Some(hyperlink_set_port)),
+        (
+            "port",
+            hyperlink_get_port::<I>,
+            Some(hyperlink_set_port::<I>),
+        ),
         (
             "pathname",
-            hyperlink_get_pathname,
-            Some(hyperlink_set_pathname),
+            hyperlink_get_pathname::<I>,
+            Some(hyperlink_set_pathname::<I>),
         ),
-        ("search", hyperlink_get_search, Some(hyperlink_set_search)),
-        ("hash", hyperlink_get_hash, Some(hyperlink_set_hash)),
+        (
+            "search",
+            hyperlink_get_search::<I>,
+            Some(hyperlink_set_search::<I>),
+        ),
+        (
+            "hash",
+            hyperlink_get_hash::<I>,
+            Some(hyperlink_set_hash::<I>),
+        ),
     ];
     for (name, getter, setter) in rw_pairs {
         let sid = vm.strings.intern(name);
@@ -78,53 +97,68 @@ pub(super) fn install_hyperlink_url_accessors(vm: &mut VmInner, proto_id: Object
 }
 
 /// HTMLHyperlinkElementUtils has a stringifier. SVGURIReference does not.
-pub(super) fn install_html_url_string(vm: &mut VmInner, proto_id: ObjectId) {
+pub(super) fn install_html_url_string<I: LinkInterface>(vm: &mut VmInner, proto_id: ObjectId) {
     vm.install_accessor_pair(
         proto_id,
         vm.well_known.href,
-        hyperlink_get_href,
-        Some(hyperlink_set_href),
+        hyperlink_get_href::<I>,
+        Some(hyperlink_set_href::<I>),
         shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
     );
     let sid = vm.strings.intern("toString");
     vm.install_native_method(
         proto_id,
         sid,
-        hyperlink_to_string,
+        hyperlink_to_string::<I>,
         shape::PropertyAttrs::METHOD,
     );
 }
 
 // ---------------------------------------------------------------------------
-// Brand check — accepts <a> OR <area>
+// A shared implementation must retain the Web IDL interface that installed it.
 // ---------------------------------------------------------------------------
 
-/// Brand check for HTMLHyperlinkElementUtils receivers.  Accepts
-/// `<a>` or `<area>` Element entities; rejects everything else with
-/// "Illegal invocation".
-pub(super) fn require_hyperlink_receiver(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    method: &str,
-) -> Result<Option<Entity>, VmError> {
-    let Some(entity) = super::event_target::require_receiver(
-        ctx,
-        this,
-        "HTMLHyperlinkElementUtils",
-        method,
-        |k| k == NodeKind::Element,
-    )?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "a")
-        && !ctx.host().tag_matches_ascii_case(entity, "area")
-    {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLHyperlinkElementUtils': Illegal invocation"
-        )));
+pub(super) trait LinkInterface {
+    const INTERFACE: &'static str;
+    const NAME: ElementNameQuery<'static>;
+
+    fn receiver(
+        ctx: &mut NativeContext<'_>,
+        this: JsValue,
+        method: &str,
+    ) -> Result<Option<Entity>, VmError> {
+        super::event_target::require_installed_element(
+            ctx,
+            this,
+            Self::INTERFACE,
+            method,
+            Self::NAME,
+        )
     }
-    Ok(Some(entity))
+}
+
+pub(super) struct HtmlAnchor;
+impl LinkInterface for HtmlAnchor {
+    const INTERFACE: &'static str = "HTMLAnchorElement";
+    const NAME: ElementNameQuery<'static> = ElementNameQuery::Html("a");
+}
+
+pub(super) struct SvgAnchor;
+impl LinkInterface for SvgAnchor {
+    const INTERFACE: &'static str = "SVGAElement";
+    const NAME: ElementNameQuery<'static> = ElementNameQuery::Svg("a");
+}
+
+pub(super) struct Area;
+impl LinkInterface for Area {
+    const INTERFACE: &'static str = "HTMLAreaElement";
+    const NAME: ElementNameQuery<'static> = ElementNameQuery::Html("area");
+}
+
+pub(super) struct Link;
+impl LinkInterface for Link {
+    const INTERFACE: &'static str = "HTMLLinkElement";
+    const NAME: ElementNameQuery<'static> = ElementNameQuery::Html("link");
 }
 
 // ---------------------------------------------------------------------------
@@ -133,12 +167,12 @@ pub(super) fn require_hyperlink_receiver(
 
 macro_rules! url_getter {
     ($name:ident, $method_name:literal, $idl:literal) => {
-        fn $name(
+        fn $name<I: LinkInterface>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, VmError> {
-            let Some(entity) = require_hyperlink_receiver(ctx, this, $idl)? else {
+            let Some(entity) = I::receiver(ctx, this, $idl)? else {
                 return Ok(JsValue::String(ctx.vm.well_known.empty));
             };
             if ctx.host_if_bound().is_none() {
@@ -151,12 +185,12 @@ macro_rules! url_getter {
 
 macro_rules! url_setter {
     ($name:ident, $method_name:literal, $idl:literal) => {
-        fn $name(
+        fn $name<I: LinkInterface>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, VmError> {
-            let Some(entity) = require_hyperlink_receiver(ctx, this, $idl)? else {
+            let Some(entity) = I::receiver(ctx, this, $idl)? else {
                 return Ok(JsValue::Undefined);
             };
             let value = coerce_first_arg_to_string_id(ctx, args)?;
@@ -190,12 +224,12 @@ url_setter!(hyperlink_set_search, "hyperlink.search.set", "search");
 url_getter!(hyperlink_get_hash, "hyperlink.hash.get", "hash");
 url_setter!(hyperlink_set_hash, "hyperlink.hash.set", "hash");
 
-fn hyperlink_to_string(
+fn hyperlink_to_string<I: LinkInterface>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = require_hyperlink_receiver(ctx, this, "toString")? else {
+    let Some(entity) = I::receiver(ctx, this, "toString")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     if ctx.host_if_bound().is_none() {

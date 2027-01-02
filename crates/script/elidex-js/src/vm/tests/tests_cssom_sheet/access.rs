@@ -1,4 +1,7 @@
-use super::{bind_vm, build_doc_with_link, EcsDom, JsValue, LinkStylesheet, SessionCore, Vm};
+use elidex_ecs::LinkStylesheet;
+
+use super::links::build_doc_with_link;
+use super::{bind_vm, EcsDom, JsValue, SessionCore, Vm};
 
 #[test]
 fn stylesheet_rules_follow_the_associated_sheet() {

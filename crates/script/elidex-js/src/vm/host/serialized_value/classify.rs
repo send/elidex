@@ -1,11 +1,13 @@
 //! What the structured clone algorithm does with each [`ObjectKind`] (HTML
 //! §2.7.4 StructuredSerializeInternal), and the `DataCloneError` it throws.
 
+use elidex_indexeddb::key_path::{BLOB_INTERFACE, FILE_INTERFACE};
+
 use super::super::super::value::{ObjectKind, VmError};
 use super::super::super::VmInner;
 use super::super::host_brand::interface_of;
 use super::super::platform_object::{platform_body, PlatformBody};
-use super::interfaces::Steps;
+use super::interfaces::{Steps, BLOB, CRYPTO_KEY, CRYPTO_KEY_INTERFACE, FILE};
 
 /// Compact intermediate discriminator — lets the dispatch read a
 /// single owned value instead of continuing to hold `&Object` borrows
@@ -25,10 +27,8 @@ pub(in crate::vm::host) enum CloneKind {
     BooleanWrapper(bool),
     BigIntWrapper(super::super::super::value::BigIntId),
     ArrayBuffer,
-    Blob,
     TypedArray,
     DataView,
-    CryptoKey,
     /// A platform object, with the identifier and the steps of its interface.
     Platform(&'static str, &'static Steps),
     Unclonable(&'static str),
@@ -39,11 +39,12 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
     match kind {
         ObjectKind::RestrictedWindow { .. } => CloneKind::Unclonable("WindowProxy"),
         ObjectKind::Ordinary => CloneKind::Ordinary,
+        ObjectKind::ModuleNamespace(_) => CloneKind::Unclonable("Module namespace"),
         ObjectKind::PlatformObject(slots) => {
             let interface = interface_of(slots.brand());
             match platform_body(interface) {
                 PlatformBody::Generic(Some(steps)) => CloneKind::Platform(interface.name(), steps),
-                PlatformBody::Generic(None) | PlatformBody::OwnKind(_) => {
+                PlatformBody::Abstract | PlatformBody::Generic(None) | PlatformBody::OwnKind(_) => {
                     CloneKind::Unclonable(interface.name())
                 }
             }
@@ -59,7 +60,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::BooleanWrapper(b) => CloneKind::BooleanWrapper(*b),
         ObjectKind::BigIntWrapper(id) => CloneKind::BigIntWrapper(*id),
         ObjectKind::ArrayBuffer => CloneKind::ArrayBuffer,
-        ObjectKind::Blob => CloneKind::Blob,
+        ObjectKind::Blob => CloneKind::Platform(BLOB_INTERFACE, &BLOB),
         // Explicit unclonables — labels feed the DOMException message
         // so authors see which type tripped the error.
         ObjectKind::Function(_)
@@ -221,11 +222,11 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::TreeWalker { .. } => CloneKind::Unclonable("TreeWalker"),
         ObjectKind::NodeIterator { .. } => CloneKind::Unclonable("NodeIterator"),
         ObjectKind::Selection => CloneKind::Unclonable("Selection"),
-        // D-14 `#11-file-api` — File / FileList are `[Serializable]`
-        // (File API §4 / §5), so classifying them `Unclonable` is a defect
-        // against the spec; slot `#11-file-filelist-serializable`.
+        ObjectKind::File => CloneKind::Platform(FILE_INTERFACE, &FILE),
+        // `FileList` is `[Serializable]` (File API §5), so classifying it
+        // `Unclonable` is a defect against the spec; slot
+        // `#11-file-filelist-serializable`.
         // FileReader is an EventTarget and is not serializable.
-        ObjectKind::File => CloneKind::Unclonable("File"),
         ObjectKind::FileList => CloneKind::Unclonable("FileList"),
         // HTML §2.6.5: not `[Serializable]`.
         ObjectKind::DOMStringList(_) => CloneKind::Unclonable("DOMStringList"),
@@ -241,7 +242,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // ([[type]] / [[extractable]] / [[algorithm]] / [[usages]] /
         // [[handle]]), so the clone is a value-clone of that record into
         // a fresh wrapper (see `CRYPTO_KEY` in `interfaces.rs`).
-        ObjectKind::CryptoKey => CloneKind::CryptoKey,
+        ObjectKind::CryptoKey => CloneKind::Platform(CRYPTO_KEY_INTERFACE, &CRYPTO_KEY),
         // D-12 `#11-net-ws-sse` — WebSocket / EventSource are not
         // structured-cloneable per WHATWG WebSockets §9.3 / HTML
         // §9.2.  Each wrapper holds a broker `conn_id` whose I/O
@@ -253,8 +254,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // with StructuredSerializeInternal step 21.
         ObjectKind::WebSocket => CloneKind::Unclonable("WebSocket"),
         ObjectKind::EventSource => CloneKind::Unclonable("EventSource"),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::Xhr(_) => CloneKind::Unclonable("XMLHttpRequest"),
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        ObjectKind::Xhr { .. } => CloneKind::Unclonable("XMLHttpRequest"),
         // D-17 `#11-custom-elements-vm` — `CustomElementRegistry` is a
         // per-realm singleton (HTML §4.13.4); cloning would require
         // duplicating registered constructor `ObjectId`s + the

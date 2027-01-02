@@ -146,13 +146,8 @@ pub(crate) fn dispatch_event_at_sw_scope(
     let Some(target_entity) = elidex_ecs::Entity::from_bits(target_bits) else {
         return Err(VmError::type_error("invalid SW scope entity"));
     };
-    vm.dispatched_events.insert(event_id);
-    let result = {
-        let mut ctx = NativeContext::new_call(vm);
-        dispatch_script_event(&mut ctx, event_id, target_entity)
-    };
-    vm.dispatched_events.remove(&event_id);
-    result.map(|_| ())
+    let _ = dispatch_script_event(&mut NativeContext::new_call(vm), event_id, target_entity);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -192,14 +187,13 @@ fn native_extendable_wait_until(
     let promise = promise_argument(ctx.vm, args)?;
     // SW §4.4.1: `waitUntil` throws `InvalidStateError` unless the event is
     // *active* = (dispatch flag set) OR (pending-promises count > 0).  The
-    // dispatch-flag half is enforced here via the shared `dispatched_events`
-    // §2.9 dispatch-window bracket (set/cleared by `dispatch_event_at_sw_scope`).
+    // dispatch-flag half is enforced here.
     // The pending-promises (waitUntil-chaining / lifetime-extension) half is the
     // deferred `#11-sw-fetchevent-waituntil` scope, so a late call during the
     // lifetime pump throws rather than silently no-op'ing — the loop already
     // snapshotted `lifetime_promises` right after dispatch and would never see
     // a promise pushed afterwards.
-    if !ctx.vm.dispatched_events.contains(&id) {
+    if !ctx.vm.is_event_dispatching(id) {
         return Err(VmError::dom_exception(
             ctx.vm.well_known.dom_exc_invalid_state_error,
             "ExtendableEvent.waitUntil: the event is no longer active",
@@ -236,13 +230,13 @@ fn native_fetch_event_respond_with(
     let promise = promise_argument(ctx.vm, args)?;
     // SW §4.6.7 step 2: `respondWith` throws `InvalidStateError` if the event's
     // dispatch flag is unset (a late call from a microtask/timer after dispatch
-    // settled) — checked via the shared `dispatched_events` §2.9 bracket, before
+    // settled) — checked before
     // the step-3 respond-with-entered (`responded`) check.  In the current
     // single-event loop the `responded` guard + side-store teardown already
     // reject late calls; this becomes independently load-bearing once FetchEvent
     // `waitUntil` pumping lands (deferred `#11-sw-fetchevent-waituntil`), where a
     // late `respondWith` with `responded == false` could otherwise run.
-    if !ctx.vm.dispatched_events.contains(&id) {
+    if !ctx.vm.is_event_dispatching(id) {
         return Err(VmError::dom_exception(
             ctx.vm.well_known.dom_exc_invalid_state_error,
             "FetchEvent.respondWith: the event is no longer active",

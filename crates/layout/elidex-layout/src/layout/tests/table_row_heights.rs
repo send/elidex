@@ -123,6 +123,11 @@ fn percentage_child_does_not_size_the_row() {
 fn scroll_container_in_a_percentage_cell() {
     check_rows(&[
         (
+            "hidden keeps the content height during measurement",
+            "STATED;{*TR;{TD;height:100%{height:100%;overflow:hidden{height:500px}}}}",
+            &[[0., 500.]],
+        ),
+        (
             "it fills the table",
             "STATED;{*TR;{TD;height:100%{height:100%;overflow:auto{height:500px}}}}",
             &[[0., 300.]],

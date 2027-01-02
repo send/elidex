@@ -251,7 +251,7 @@ fn frame_thread_keeps_initial_storage_in_its_vm() {
         );
         assert!(event_loop::pump_turn(state).is_continue());
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(
         state
             .web_storage
@@ -324,7 +324,7 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
         assert!(event_loop::pump_turn(&mut state).is_continue());
         seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(seen, "SecurityError");
 }
 
@@ -367,7 +367,7 @@ const BASES: &str = "(() => {
 /// The URL of the frame `id` is `about:srcdoc` from its first script on, and its
 /// relative URLs are parsed on the URL of [`PARENT`].
 #[track_caller]
-fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
+fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, network: &NetworkHandle) {
     let x = "https://parent.example/dir/x";
     let recorded = [
         "about:srcdoc",
@@ -391,11 +391,9 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    assert_eq!(
-        parent.requests_of(id, FETCH_X),
-        [format!("GET {x}")],
-        "{id}"
-    );
+    let _ = sent_requests(network);
+    eval(parent.frame(id), FETCH_X);
+    assert_eq!(sent_requests(network), [format!("GET {x}")], "{id}");
 }
 
 #[test]
@@ -407,18 +405,20 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('sandbox', 'allow-scripts');",
     );
+    let child = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    iframe::CREDENTIALLESS_NETWORK.replace(Some(child.clone()));
     parent.srcdoc(
         "credentialless",
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
-    // This frame has a network of its own: its requests are recorded here instead.
-    let network = Rc::clone(&parent.network);
-    let credentialless = parent.frame("credentialless");
-    credentialless.runtime.install_network_handle(network);
-    for id in ["plain", "sandboxed", "credentialless"] {
-        assert_reads_as_srcdoc(&mut parent, id);
+    iframe::CREDENTIALLESS_NETWORK.take();
+    let network = parent.network.clone();
+    for id in ["plain", "sandboxed"] {
+        assert_reads_as_srcdoc(&mut parent, id, &network);
     }
+    assert_reads_as_srcdoc(&mut parent, "credentialless", &child);
+    assert!(sent_requests(&network).is_empty());
     for id in ["sandboxed", "credentialless"] {
         assert!(
             matches!(parent.frame(id).runtime.origin(), SecurityOrigin::Opaque(_)),
@@ -587,7 +587,12 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
     let mut parent = Parent::new("<body></body>");
     parent.srcdoc("outer", "<body></body>", "");
     let element = super::test_support::entity(&parent.state, "outer");
-    let IframeHandle::InProcess(outer) = parent.state.iframes.remove(element).unwrap().handle
+    let IframeHandle::InProcess(outer) = parent
+        .state
+        .iframes
+        .remove(element, &mut parent.state.pipeline.dom)
+        .unwrap()
+        .handle
     else {
         panic!("expected an in-process frame")
     };
@@ -605,4 +610,45 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
     let source = world.get::<&SrcdocReferrerSource>(inner.document).unwrap();
     assert_eq!(source.0, url(PARENT));
     assert_eq!(top_level_creation_url_of(inner), Some(url(PARENT)));
+}
+
+#[test]
+fn srcdoc_noscript_uses_the_frames_scripting_flag() {
+    let mut parent = Parent::new("<body></body>");
+    for (id, setup, enabled) in [
+        (
+            "restricted",
+            "f.setAttribute('sandbox', 'allow-same-origin');",
+            false,
+        ),
+        (
+            "enabled",
+            "f.setAttribute('sandbox', 'allow-same-origin allow-scripts');",
+            true,
+        ),
+    ] {
+        parent.srcdoc(
+            id,
+            "<!doctype html><html><head></head><body><noscript><b>x</b></noscript></body></html>",
+            setup,
+        );
+        // A restricted frame cannot run a script to report its own tree.
+        let frame = parent.frame(id);
+        assert_eq!(
+            elidex_plugin::sandbox::scripting_enabled(frame.runtime.sandbox_flags()),
+            enabled
+        );
+        let dom = &frame.dom;
+        let html = dom.first_child_with_tag(frame.document, "html").unwrap();
+        let body = dom.first_child_with_tag(html, "body").unwrap();
+        let ns = dom.first_child_with_tag(body, "noscript").unwrap();
+        let child = dom.get_first_child(ns).unwrap();
+        assert_eq!(dom.get_next_sibling(child), None);
+        if enabled {
+            let text = dom.world().get::<&elidex_ecs::TextContent>(child).unwrap();
+            assert_eq!(text.0, "<b>x</b>");
+        } else {
+            assert_eq!(dom.first_child_with_tag(ns, "b"), Some(child));
+        }
+    }
 }

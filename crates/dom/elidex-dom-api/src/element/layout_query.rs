@@ -51,6 +51,12 @@ fn offset_bounds(dom: &EcsDom, entity: Entity) -> Rect {
     let Some(screen) = dom.screen_geometry() else {
         return Rect::default();
     };
+    let mut union: Option<Rect> = None;
+    if dom.visit_inline_pieces(entity, None, |rect, _| {
+        union = Some(union.map_or(rect, |old| old.union(&rect)));
+    }) {
+        return union.unwrap_or_default();
+    }
     dom.output::<InlineClientRects>(entity)
         .and_then(|lines| lines.0.iter().copied().reduce(|a, b| a.union(&b)))
         .or_else(|| screen.union_border_boxes(entity))
@@ -125,10 +131,9 @@ impl DomApiHandler for GetOffsetParent {
 // which `SessionCore::refresh_boxes` renews only after a style read of a new element.
 // elidex paints no scrollbars, so the scrollbar contribution on every edge is zero.
 fn is_document_body(dom: &EcsDom, entity: Entity) -> bool {
-    dom.has_tag(entity, "body")
-        && dom.is_html_namespace(entity)
+    dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("body"))
         && dom.get_parent(entity).is_some_and(|html| {
-            dom.has_tag(html, "html")
+            dom.matches_element_name(html, elidex_ecs::ElementNameQuery::Html("html"))
                 && dom
                     .get_parent(html)
                     .is_some_and(|p| dom.is_document_root(p))
@@ -216,20 +221,14 @@ impl_layout_handler!(GetScrollHeight, "scrollHeight.get", |dom, entity| {
 /// `element.scrollTop` — vertical scroll position.
 pub struct GetScrollTop;
 impl_layout_handler!(GetScrollTop, "scrollTop.get", |dom, entity| {
-    let offset = dom
-        .world()
-        .get::<&elidex_ecs::ScrollState>(entity)
-        .map_or(0.0, |s| s.scroll_offset.y);
+    let offset = elidex_ecs::scroll_offset(dom, entity).y;
     JsValue::Number(f64::from(offset))
 });
 
 /// `element.scrollLeft` — horizontal scroll position.
 pub struct GetScrollLeft;
 impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
-    let offset = dom
-        .world()
-        .get::<&elidex_ecs::ScrollState>(entity)
-        .map_or(0.0, |s| s.scroll_offset.x);
+    let offset = elidex_ecs::scroll_offset(dom, entity).x;
     JsValue::Number(f64::from(offset))
 });
 
@@ -296,23 +295,11 @@ impl DomApiHandler for ScrollIntoView {
                     _ => elem_y - container_bb.1,
                 };
 
-                // Read max scrollable extents from ScrollState dimensions.
-                let (max_scroll_x, max_scroll_y) = dom
-                    .world()
-                    .get::<&elidex_ecs::ScrollState>(ancestor)
-                    .map_or((f32::MAX, f32::MAX), |s| {
-                        let mx = (s.scroll_size.width - s.client_size.width).max(0.0);
-                        let my = (s.scroll_size.height - s.client_size.height).max(0.0);
-                        (mx, my)
-                    });
-
-                if let Ok(mut scroll) = dom
-                    .world_mut()
-                    .get::<&mut elidex_ecs::ScrollState>(ancestor)
-                {
-                    scroll.scroll_offset.x = target_x.clamp(0.0, max_scroll_x);
-                    scroll.scroll_offset.y = target_y.clamp(0.0, max_scroll_y);
-                }
+                elidex_ecs::scroll_to(
+                    dom,
+                    ancestor,
+                    elidex_plugin::Vector::new(target_x, target_y),
+                );
                 break;
             }
             current = dom.get_parent(ancestor);
@@ -377,6 +364,14 @@ fn hidden_from(dom: &EcsDom, mut ancestor: Entity, entity: Entity) -> bool {
 
 fn first_border_box(dom: &EcsDom, entity: Entity) -> Option<Rect> {
     let screen = dom.screen_geometry()?;
+    if let Some(index) = dom.inline_pieces(entity) {
+        let mut first = None;
+        index.visit_until(|rect, _| {
+            first = Some(rect);
+            true
+        });
+        return first;
+    }
     dom.output::<InlineClientRects>(entity)
         .and_then(|lines| lines.0.first().copied())
         .or_else(|| screen.principal_fragment(entity).map(|b| b.border_box()))
@@ -386,6 +381,10 @@ fn first_border_box(dom: &EcsDom, entity: Entity) -> Option<Rect> {
 // does not yet publish the full fixed containing-block chain or effective zoom.
 fn find_offset_parent(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
     first_border_box(dom, entity)?;
+    offset_parent_of_box(dom, entity)
+}
+
+fn offset_parent_of_box(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
     if is_document_body(dom, entity)
         || dom
             .get_parent(entity)
@@ -411,7 +410,9 @@ fn find_offset_parent(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
             });
         let table = position == Position::Static
             && dom.is_html_namespace(current)
-            && dom.with_tag_name(current, |tag| matches!(tag, Some("td" | "th" | "table")));
+            && dom
+                .classify_known_element(current, |_, tag| matches!(tag, "td" | "th" | "table"))
+                .unwrap_or(false);
         let normal = position != Position::Fixed;
         let containing =
             (transformed || (normal && positioned)) && first_border_box(dom, current).is_some();
@@ -432,7 +433,7 @@ fn offset_from_parent(dom: &mut EcsDom, entity: Entity) -> (f32, f32) {
     if is_document_body(dom, entity) {
         return (0., 0.);
     }
-    let Some(parent) = find_offset_parent(dom, entity) else {
+    let Some(parent) = offset_parent_of_box(dom, entity) else {
         return (first.origin.x, first.origin.y);
     };
     let origin = first_border_box(dom, parent).unwrap_or_default().origin;

@@ -417,14 +417,18 @@ pub enum Op {
     // ── Misc ────────────────────────────────────────────────────────
     /// `[ -- new.target_or_undefined]`
     NewTarget,
-    /// `[ -- import.meta_object]`
+    /// `[ -- import.meta_object]`; the one object of the running module
+    /// (ECMA-262 §13.3.12.1).
     ImportMeta,
     /// `[specifier options -- promise]`; `options` is undefined when the
     /// call has one argument (ECMA-262 EvaluateImportCall).
     DynamicImport,
     /// No-op in production.
     Debugger,
-    /// Operand: u16 (module binding index). `[ -- value]`
+    /// Operand: u16 (position in the module's slots). `[ -- value]`
+    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  The
+    /// module is that of the frame, for the two other instructions on a slot
+    /// too; in a frame without one, each of the three is an internal error.
     GetModuleVar,
     /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,
@@ -481,6 +485,16 @@ pub enum Op {
     /// Operand: u32 (constant index, the private name). `[object brand value
     /// setter -- value]`  PrivateSet of an accessor (ECMA-262 §7.3.31).
     SetPrivateAccessor,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) of a module slot, strict.
+    SetModuleVar,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// InitializeBinding (ECMA-262 §9.1.1.1.4) of a module slot.
+    InitModuleVar,
+    /// Operands: u16 (position in the module's slots), u8 (prefix flag).
+    /// `[ -- value]`
+    IncModuleVar,
+    DecModuleVar,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -509,7 +523,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::SetPrivateAccessor;
+    const LAST_CORE: Self = Self::DecModuleVar;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -718,7 +732,11 @@ impl Op {
             | Self::AddPrivateBrand
             | Self::CheckPrivateBrand
             | Self::CheckPrivateBrandRef
-            | Self::SetPrivateAccessor => ThisEnvRead::No,
+            | Self::SetPrivateAccessor
+            | Self::SetModuleVar
+            | Self::InitModuleVar
+            | Self::IncModuleVar
+            | Self::DecModuleVar => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -854,10 +872,12 @@ impl Op {
             | Self::GetUpvalue
             | Self::SetUpvalue
             | Self::GetModuleVar
+            | Self::SetModuleVar
+            | Self::InitModuleVar
             | Self::SetInstanceElements
             | Self::CloseLocal
             | Self::FreshLocal => 2,
-            Self::IncLocal | Self::DecLocal => 3,
+            Self::IncLocal | Self::DecLocal | Self::IncModuleVar | Self::DecModuleVar => 3,
             Self::PushConst
             | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation

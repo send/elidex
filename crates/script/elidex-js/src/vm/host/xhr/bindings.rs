@@ -52,13 +52,18 @@ pub(super) fn open(
     } else {
         Global::Worker
     };
-    let base = ctx.vm.api_base_url();
+    // Read here, since `open` checks the method before it parses the URL (XHR §3.5.1,
+    // step 5). No script runs between the two.
+    let environment = ctx.vm.url_environment();
+    let parse = || Some(environment.parse(&url).ok()?.into_url());
     let row = ctx.vm.xhr.get(id);
     let step = row
         .machine
-        .open(global, &method, || base.join(&url).ok(), options)
+        .open(global, &method, parse, options)
         .map_err(|err| exception(ctx.vm, err))?;
-    ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
+    if let ObjectKind::Xhr { response, .. } = &mut ctx.vm.get_object_mut(id).kind {
+        *response = None;
+    }
     ctx.vm.drive_xhr(id, step, None)?;
     Ok(JsValue::Undefined)
 }
@@ -109,6 +114,7 @@ pub(super) fn override_mime(
 enum SendError {
     Machine(Error),
     Document,
+    TooLarge,
 }
 impl From<Error> for SendError {
     fn from(e: Error) -> Self {
@@ -122,21 +128,44 @@ pub(super) fn send(
 ) -> Result<JsValue, VmError> {
     let id = target(ctx, this)?;
     let value = args.first().copied().unwrap_or(JsValue::Null);
-    let document = matches!(value, JsValue::Object(_))
-        && super::super::document::document_receiver(ctx, value, "send")
-            .is_ok_and(|doc| doc.is_some());
-    let converted = if document {
+    let document = if matches!(value, JsValue::Object(_)) {
+        super::super::document::document_receiver(ctx, value, "send")
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let converted = if document.is_some() {
         None
     } else {
         BodyInit::convert(ctx, value)?
     };
     // Conversion above may reenter. Extraction below cannot invoke script.
     let mut machine = std::mem::take(&mut ctx.vm.xhr.get(id).machine);
-    let result = machine.send_body(|| {
-        if document {
-            return Err(SendError::Document);
-        }
-        Ok(converted.map(|body| {
+    let result = machine.send_with_upload(|| {
+        // XHR §3.5.6 step 4. Capture the document before loadstart.
+        let body = if let Some(doc) = document {
+            let limit = elidex_net::REQUEST_BODY_BUDGET_BYTES;
+            #[cfg(test)]
+            let limit = ctx.vm.xhr.document_limit.unwrap_or(limit);
+            let host = ctx.host_if_bound().ok_or(SendError::Document)?;
+            let dom = host.dom_shared();
+            if dom.document_kind(doc) != Some(elidex_ecs::DocumentKind::Html) {
+                return Err(SendError::Document);
+            }
+            let bytes = elidex_dom_api::serialize_html_utf8(
+                doc,
+                dom,
+                &elidex_dom_api::SerializeOptions::new(host.scripting_context()),
+                limit,
+            )
+            .ok_or(SendError::TooLarge)?;
+            elidex_api_xhr::Body {
+                bytes,
+                content_type: Some("text/html;charset=UTF-8".into()),
+                text: true,
+            }
+        } else if let Some(body) = converted {
             let text = matches!(body, BodyInit::Text(_) | BodyInit::Params(_));
             let (bytes, mime) = body.extract(ctx);
             elidex_api_xhr::Body {
@@ -144,14 +173,32 @@ pub(super) fn send(
                 content_type: mime.map(|sid| ctx.get_utf8(sid)),
                 text,
             }
-        }))
+        } else {
+            return Ok(None);
+        };
+        // XHR §3.5.6 step 5 includes registrations of any event type.
+        let upload = super::upload_id(ctx.vm, id);
+        let listening = ctx
+            .vm
+            .vm_event_listeners
+            .get(&upload)
+            .is_some_and(|entries| {
+                let host = ctx.vm.host_data.as_deref();
+                entries
+                    .ids()
+                    .any(|key| host.is_some_and(|h| h.get_listener(key).is_some()))
+            });
+        Ok(Some((body, listening)))
     });
     ctx.vm.xhr.get(id).machine = machine;
     let step = result.map_err(|e| match e {
         SendError::Machine(err) => exception(ctx.vm, err),
+        SendError::TooLarge => {
+            VmError::range_error("Serialized document exceeds the request body budget")
+        }
         SendError::Document => VmError::dom_exception(
             ctx.intern("NotSupportedError"),
-            "Elidex: Document serialization is pending (#11-xhr-document-and-upload-missing)",
+            "XML Document serialization is unsupported",
         ),
     })?;
     ctx.vm.drive_xhr(id, step, None)?;
@@ -207,12 +254,24 @@ pub(super) fn set(
     Ok(JsValue::Undefined)
 }
 
+fn check_handler(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
+    if let JsValue::Object(id) = this {
+        if ctx.get_object(id).kind.implements_platform_interface(
+            elidex_plugin::PlatformInterface::XMLHttpRequestEventTarget,
+        ) && ctx.get_utf8(ctx.bound_key().expect("event type")) != "readystatechange"
+        {
+            return Ok(());
+        }
+    }
+    target(ctx, this).map(|_| ())
+}
+
 pub(super) fn handler_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_get(ctx, this, args)
 }
 pub(super) fn handler_set(
@@ -220,6 +279,6 @@ pub(super) fn handler_set(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_set(ctx, this, args)
 }

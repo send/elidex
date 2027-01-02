@@ -505,16 +505,10 @@ fn propagate_ce_identity(
 /// mirrors [`propagate_ce_identity`]'s "attach only when it applies" shape, so a
 /// large `cloneNode(true)` does not spray a marker onto every cloned node.
 ///
-/// Only the *tag* is inspected here (the value copy is `elidex-form`'s — why:
-/// [`ClonedFrom`]'s doc);
-/// the real work — checking the source actually has form state, honouring the
-/// HTML-namespace gate, and copying the cloning-step fields — is the
-/// `elidex-form` consumer's, which no-ops (and still sweeps the marker) when the
-/// source carries no `FormControlState` (a foreign-namespace `<input>`, or a
-/// never-materialized control).
+/// The HTML expanded name determines eligibility. The form consumer copies
+/// the state and sweeps the marker even for an uninitialized control.
 fn mark_cloned_form_control(src: Entity, dst: Entity, dom: &mut EcsDom) {
-    let is_cloning_step_element =
-        dom.with_tag_name(src, |t| matches!(t, Some("input" | "textarea")));
+    let is_cloning_step_element = dom.html_name_among(src, &["input", "textarea"]).is_some();
     if is_cloning_step_element {
         let _ = dom.world_mut().insert_one(dst, ClonedFrom { source: src });
     }

@@ -1,8 +1,9 @@
 //! Shadow DOM methods for [`EcsDom`].
 
 use crate::components::{
-    NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TreeRelation,
+    NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TreeRelation,
 };
+use crate::dom::tree::SiblingIndex;
 use hecs::Entity;
 
 use super::EcsDom;
@@ -86,45 +87,40 @@ pub(super) const VALID_SHADOW_HOST_TAGS: &[&str] = &[
     "span",
 ];
 
-/// Reserved custom element names per HTML 4.13.2.
-/// These contain a hyphen but are NOT valid custom element names.
-const RESERVED_CUSTOM_ELEMENT_NAMES: &[&str] = &[
-    "annotation-xml",
-    "color-profile",
-    "font-face",
-    "font-face-format",
-    "font-face-name",
-    "font-face-src",
-    "font-face-uri",
-    "missing-glyph",
-];
-
-/// Check if a tag name is a valid custom element name per HTML 4.13.2.
-///
-/// A valid custom element name must:
-/// - Start with a lowercase ASCII letter
-/// - Contain a hyphen
-/// - Not be a reserved name
-/// - Contain no uppercase ASCII letters
-/// - Contain only `PCENChar` characters (simplified: ASCII lowercase, digits,
-///   `-`, `_`, `.`, and non-ASCII)
-fn is_valid_custom_element_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.contains('-')
-        && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
+/// The custom element names that `attach_shadow` accepts today on a shadow
+/// host: the names that HTML §4.13.3 allows
+/// ([`crate::is_valid_custom_element_name`]), of which only those whose ASCII
+/// characters are lowercase letters, digits, `-`, `_` and `.`, until
+/// `#11-custom-element-name-acceptance-narrow`.
+fn is_accepted_custom_element_name(name: &str) -> bool {
+    crate::is_valid_custom_element_name(name)
         && name.chars().all(|c| {
             c.is_ascii_lowercase()
                 || c.is_ascii_digit()
-                || c == '-'
-                || c == '_'
-                || c == '.'
+                || matches!(c, '-' | '_' | '.')
                 || !c.is_ascii()
         })
 }
 
 /// Check if a tag name is valid as a shadow host (custom element or WHATWG whitelist).
 fn is_valid_shadow_host(tag: &str) -> bool {
-    is_valid_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
+    is_accepted_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
+}
+
+// InsertionFinished may unwind after the physical append but before the
+// host names the hidden child. From then on the stored count cannot be
+// used as the length of the exposed list until all links are verified.
+struct Attaching<'a> {
+    dom: &'a mut EcsDom,
+    registered: bool,
+}
+
+impl Drop for Attaching<'_> {
+    fn drop(&mut self) {
+        if !self.registered {
+            self.dom.sibling_index = SiblingIndex::WalkOnly;
+        }
+    }
 }
 
 impl EcsDom {
@@ -168,13 +164,12 @@ impl EcsDom {
         host: Entity,
         init: ShadowInit,
     ) -> Result<Entity, ShadowAttachError> {
-        let tag = self
-            .world
-            .get::<&TagType>(host)
-            .map_err(|_| ShadowAttachError::InvalidEntity)?
-            .0
-            .clone();
-        if !self.is_html_namespace(host) || !is_valid_shadow_host(&tag) {
+        let valid = self
+            .classify_known_element(host, |ns, local| {
+                ns == crate::Namespace::Html && is_valid_shadow_host(local)
+            })
+            .ok_or(ShadowAttachError::InvalidEntity)?;
+        if !valid {
             return Err(ShadowAttachError::InvalidTag);
         }
         if self.world.get::<&ShadowHost>(host).is_ok() {
@@ -199,18 +194,27 @@ impl EcsDom {
         );
         let shadow_root_entity = self.spawn_node(NodeKind::DocumentFragment, shadow_root, owner);
 
-        if !self.append_child(host, shadow_root_entity) {
-            self.despawn_with_link_revision(shadow_root_entity);
-            return Err(ShadowAttachError::InvalidEntity);
+        {
+            let mut guard = Attaching {
+                dom: self,
+                registered: false,
+            };
+            if !guard.dom.append_child(host, shadow_root_entity) {
+                guard.dom.despawn_with_link_revision(shadow_root_entity);
+                return Err(ShadowAttachError::InvalidEntity);
+            }
+            // A reentrant attachment may already have installed a different
+            // root. The count omits both, but the walk skips only one.
+            if guard.dom.world.get::<&ShadowHost>(host).is_ok() {
+                guard.dom.sibling_index = SiblingIndex::WalkOnly;
+            }
+            if !guard.dom.set_shadow_link(host, Some(shadow_root_entity)) {
+                return Err(ShadowAttachError::InvalidEntity);
+            }
+            guard.registered = true;
         }
 
-        let _ = self.world.insert_one(
-            host,
-            ShadowHost {
-                shadow_root: shadow_root_entity,
-            },
-        );
-
+        self.initialize_named_slots(shadow_root_entity);
         self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
     }
@@ -235,18 +239,16 @@ impl EcsDom {
         self.world
             .get::<&ShadowHost>(host)
             .ok()
-            .map(|sh| sh.shadow_root)
+            .map(|sh| sh.shadow_root())
             .filter(|&sr| self.world.contains(sr))
     }
 
     /// Install an intentionally invalid host redirect for structural-integrity fixtures.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
-        self.edit_slot_topology_fixture(host, |world| {
-            world
-                .insert_one(host, ShadowHost { shadow_root: root })
-                .expect("fixture host exists");
-        });
+        self.invalidate_fixture_input(host);
+        assert!(self.set_shadow_link(host, Some(root)));
+        self.edit_slot_topology_fixture(host, |_| {});
     }
 
     /// Returns the host element of a `ShadowRoot` entity (WHATWG DOM
@@ -308,7 +310,7 @@ impl EcsDom {
         let Ok(link) = self.world.get::<&ShadowHost>(host) else {
             return Ok(None);
         };
-        let root = link.shadow_root;
+        let root = link.shadow_root();
         self.verify_attachment(host, root)?;
         Ok(Some(root))
     }

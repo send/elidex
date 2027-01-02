@@ -14,8 +14,8 @@
 //! maintains both layers, composed by `elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`.
 
 use elidex_ecs::{
-    about_blank_url, AboutBaseUrl, BaseFrozenUrl, DocumentBaseUrl, DocumentCspList, EcsDom, Entity,
-    MutationEvent, NodeKind,
+    about_blank_url, AboutBaseUrl, BaseFrozenUrl, DocumentBaseUrl, DocumentCspList, EcsDom,
+    EncodingParsedUrl, Entity, MutationEvent, NodeKind, UrlEnvironment,
 };
 use elidex_plugin::CspList;
 use url::Url;
@@ -25,9 +25,8 @@ use crate::subtree_walk::walk_inclusive;
 /// Compute the frozen base URL per WHATWG HTML §4.2.3 "set the
 /// frozen base URL" algorithm:
 ///
-/// 1. Let urlRecord be the result of parsing `href` against the
-///    fallback base URL (URL spec §4.4 Basic URL parser via
-///    [`Url::join`]).
+/// 1. Let urlRecord be the result of encoding-parsing `href` in `environment`,
+///    which holds the fallback base URL and the document's encoding.
 /// 2. Step 3 — if any of three disjuncts holds, set the frozen base
 ///    URL to the fallback and return:
 ///    - 3.1: urlRecord is failure (parse error)
@@ -37,19 +36,20 @@ use crate::subtree_walk::walk_inclusive;
 ///
 /// Without `policies`, the CSP list of the document, every base is allowed.
 #[must_use]
-fn compute_frozen_url(href: &str, fallback: &Url, policies: Option<&CspList>) -> Url {
-    let form = if Url::parse(href).is_ok() {
+fn compute_frozen_url(href: &str, environment: &UrlEnvironment, policies: Option<&CspList>) -> Url {
+    let form = if url::Url::parse(href).is_ok() {
         "absolute"
     } else {
         "relative"
     };
     elidex_plugin::tally::count("base", form);
-    fallback
-        .join(href)
+    environment
+        .parse(href)
         .ok()
+        .map(EncodingParsedUrl::into_url)
         .filter(|url| !matches!(url.scheme(), "data" | "javascript"))
         .filter(|url| policies.is_none_or(|policies| policies.allows_base(url)))
-        .unwrap_or_else(|| fallback.clone())
+        .unwrap_or_else(|| environment.base().clone())
 }
 
 /// On the `<base>` element whose [`BaseFrozenUrl`] is the value of
@@ -64,7 +64,10 @@ fn frozen_url(
     fallback: &Url,
 ) -> Url {
     let policies = doc.and_then(|doc| dom.world().get::<&DocumentCspList>(doc).ok());
-    compute_frozen_url(&href.to_scalar(), fallback, policies.as_ref().map(|p| &p.0))
+    let encoding = doc.map_or_else(Default::default, |doc| dom.document_encoding(doc));
+    let environment = UrlEnvironment::new(fallback.clone(), encoding);
+    let policies = policies.as_ref().map(|p| &p.0);
+    compute_frozen_url(&href.to_scalar(), &environment, policies)
 }
 
 /// Freeze the base URL of `base`, whose node document is `doc` and whose `href` is
@@ -120,6 +123,15 @@ pub fn api_base_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> Url {
     } else {
         document_url.clone()
     }
+}
+
+/// What *encoding-parse a URL* (HTML §2.4.2) takes from a Window whose associated
+/// Document is `doc`, whose URL is `document_url`: [`api_base_url`] and the encoding of
+/// the Document.
+#[must_use]
+pub fn url_environment(dom: &EcsDom, doc: Entity, document_url: &Url) -> UrlEnvironment {
+    let base = api_base_url(dom, doc, document_url);
+    UrlEnvironment::new(base, dom.document_encoding(doc))
 }
 
 /// The document base URL of `node`'s node document (HTML §2.4.3);
@@ -226,8 +238,7 @@ fn add_meta_policies(dom: &EcsDom, doc: Entity, head_children: &[Entity]) {
         return;
     };
     for &meta in head_children {
-        let is_policy = dom.is_html_namespace(meta)
-            && dom.has_tag(meta, "meta")
+        let is_policy = dom.matches_element_name(meta, elidex_ecs::ElementNameQuery::Html("meta"))
             && dom.with_attribute(meta, "http-equiv", |state| {
                 state.is_some_and(|state| {
                     state
@@ -523,28 +534,40 @@ impl BaseUrlMaintainer {
 mod tests {
     use super::*;
 
+    fn environment(base: Url) -> UrlEnvironment {
+        UrlEnvironment::new(base, elidex_ecs::DocumentEncoding::default())
+    }
+
     #[test]
     fn compute_frozen_url_returns_parsed_url_when_valid() {
-        let url = compute_frozen_url("https://example.com/page", &about_blank_url(), None);
+        let url = compute_frozen_url(
+            "https://example.com/page",
+            &environment(about_blank_url()),
+            None,
+        );
         assert_eq!(url.as_str(), "https://example.com/page");
     }
 
     #[test]
     fn compute_frozen_url_returns_fallback_on_data_scheme() {
-        let url = compute_frozen_url("data:text/plain,hello", &about_blank_url(), None);
+        let url = compute_frozen_url(
+            "data:text/plain,hello",
+            &environment(about_blank_url()),
+            None,
+        );
         assert_eq!(url, about_blank_url());
     }
 
     #[test]
     fn compute_frozen_url_returns_fallback_on_javascript_scheme() {
-        let url = compute_frozen_url("javascript:alert(1)", &about_blank_url(), None);
+        let url = compute_frozen_url("javascript:alert(1)", &environment(about_blank_url()), None);
         assert_eq!(url, about_blank_url());
     }
 
     #[test]
     fn compute_frozen_url_resolves_relative_against_fallback() {
         let base = Url::parse("https://example.com/page/").unwrap();
-        let url = compute_frozen_url("sub/path", &base, None);
+        let url = compute_frozen_url("sub/path", &environment(base), None);
         assert_eq!(url.as_str(), "https://example.com/page/sub/path");
     }
 

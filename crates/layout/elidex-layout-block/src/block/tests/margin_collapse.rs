@@ -31,6 +31,9 @@ fn shift_block_children_moves_inner_inline_flow() {
         elidex_ecs::InlineFlow::single(
             0,
             vec![elidex_ecs::InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 5.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -38,6 +41,7 @@ fn shift_block_children_moves_inner_inline_flow() {
                     entity: block,
                     text: "x".to_string(),
                     inline_start: 0.0,
+                    baseline: 0.0,
                 }],
             }],
         ),

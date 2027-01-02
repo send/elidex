@@ -9,7 +9,7 @@ use super::reuse_tests::{eval, x, READ};
 use super::*;
 use crate::{build_pipeline_interactive, re_render};
 use elidex_ecs::{Placement, PseudoElementMarker, TextContent};
-use elidex_plugin::{ComputedStyle, InlineClientRects, LayoutBox, Overflow, Rect};
+use elidex_plugin::{ComputedStyle, LayoutBox, Overflow, Rect};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -221,11 +221,7 @@ fn a_read_keeps_layout() {
 fn a_kept_layout_keeps_the_rectangles_of_an_inline_box() {
     const HTML: &str = "<body><div style='width:1px;\
         font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'><span id=x>aa bb cc</span></div>";
-    let rects = |p: &PipelineResult| -> Vec<Rect> {
-        let world = p.dom.world();
-        let rects = world.get::<&InlineClientRects>(x(p)).unwrap();
-        rects.0.clone()
-    };
+    let rects = |p: &PipelineResult| -> Vec<Rect> { p.dom.inline_rects(x(p), None).unwrap() };
     each_prefix(
         || build_pipeline_interactive(HTML, ""),
         &[("lines", &|p| {
@@ -498,12 +494,14 @@ const IMAGE_PAGE: &str = "<body><div id=x>ok</div><img id=i>";
 #[test]
 fn an_image_that_arrives_lays_out() {
     let request = |p: &mut PipelineResult| {
-        let base = Arc::new(url::Url::parse("https://a.test/").unwrap());
+        let base = url::Url::parse("https://a.test/").unwrap();
+        let encoding = elidex_ecs::DocumentEncoding::default();
+        let environment = Arc::new(elidex_ecs::UrlEnvironment::new(base, encoding));
         let batch = elidex_ecs::ParsedImageBatch::new(p.document);
         let node = by_id(p, "i");
         let work = p
             .dom
-            .bind_parsed_image(&batch, node, &base, "i.png")
+            .bind_parsed_image(&batch, node, &environment, "i.png")
             .unwrap();
         work.expect("a new request").0
     };
@@ -846,4 +844,25 @@ fn changing_only_a_float_width_rewraps_text_like_a_fresh_document() {
         lays_out(&mut p, "restored");
         assert_eq!(first, geometry(&p));
     });
+}
+
+#[test]
+fn scrolling_an_element_keeps_layout() {
+    let _off = check_off();
+    let mut p = build_pipeline_interactive(
+        "<body><div id=x style='height:40px;overflow:auto'><div style='height:200px'></div></div>",
+        "div{display:block}",
+    );
+    re_render(&mut p);
+    let node = x(&p);
+    assert!(elidex_ecs::scroll_to(
+        &mut p.dom,
+        node,
+        elidex_plugin::Vector::new(0., 50.)
+    ));
+    runs(&mut p, [0, 0], "element scroll alone", re_render);
+    // Even when style runs, the new offset is not a layout input.
+    hover(&mut p);
+    keeps(&mut p, "style after element scroll");
+    assert_eq!(elidex_ecs::scroll_offset(&p.dom, node).y, 50.);
 }

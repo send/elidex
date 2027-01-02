@@ -8,11 +8,11 @@ use std::time::Instant;
 use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::event_dispatch::DispatchEvent;
+use crate::event_dispatch::{DispatchEvent, FinalTargets};
 use crate::event_listener::ListenerId;
 use crate::host_effects::{IdbVersionChangeRequest, StorageChange};
 use crate::mutation::MutationRecord;
-use crate::navigation::{HistoryAction, HistoryStepEvents, NavigationRequest, WindowOpenIntent};
+use crate::navigation::{HistoryAction, HistoryStepEvents};
 use crate::outcome::ScriptFailure;
 use crate::session::SessionCore;
 
@@ -64,16 +64,18 @@ pub trait ScriptEngine {
     /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
-    /// Scope a single, lazily materialized Event across all listeners.
-    fn with_event_dispatch(
-        &mut self,
-        _targets: crate::event_dispatch::FinalTargets,
-        invoke: impl FnOnce(&mut Self),
-    ) where
+    /// Bracket one dispatch. The engine keeps the event object that it makes at the
+    /// first listener with a callable until `invoke` has returned or panicked.
+    fn with_event_dispatch<R>(&mut self, invoke: impl FnOnce(&mut Self) -> R) -> R
+    where
         Self: Sized,
     {
-        invoke(self);
+        invoke(self)
     }
+
+    /// DOM §2.9 steps 7–11 on the event object of the innermost
+    /// [`Self::with_event_dispatch`], if it was made. `None`: the path was empty.
+    fn finish_event_dispatch(&mut self, _targets: Option<FinalTargets>) {}
 
     /// DOM §2.9 inner invoke 2.14. Clear the passive flag of the engine's event
     /// and copy its flags to `event`. The dispatch loop calls this after each
@@ -419,76 +421,21 @@ pub trait HostDriver {
     #[must_use]
     fn current_url(&self) -> Option<url::Url>;
 
-    /// Drain the pending navigation request enqueued by `location.assign` / `href=`
-    /// / `replace` / `reload` (WHATWG HTML §7.4.2.2). The shell runs the navigate
-    /// algorithm with it, then commits via [`set_current_url`](Self::set_current_url).
-    fn take_pending_navigation(&mut self) -> Option<NavigationRequest>;
-
     /// Drain the pending history actions enqueued by `history.back` / `forward` /
     /// `go` / `pushState` / `replaceState` (WHATWG HTML §7.2.5), in FIFO order —
     /// a `Vec` because several synchronous `pushState`/`replaceState` calls in one
     /// turn each commit an independent session-history mutation.
     fn take_pending_history(&mut self) -> Vec<HistoryAction>;
 
-    /// Drain the `window.open` tab-creation / named-navigation intents
-    /// (WHATWG HTML §7.2.2.1) as ONE ordered [`Vec`] in **call order** —
-    /// popup (`_blank`) and named opens interleaved on a single FIFO, because
-    /// both become user-visible browser actions and the page's issue order
-    /// must be preserved (two separate queues would let a later `_blank`
-    /// surface before an earlier named MISS). The shell drains this each pump
-    /// (see [`WindowOpenIntent`] for how each variant
-    /// routes); the enqueue is popup-gated (a sandbox-blocked popup never
-    /// enters the queue). boa's private bridge channels coexist with this
-    /// drain only until the S5-6 flip deletes the crate.
-    fn take_pending_window_opens(&mut self) -> Vec<WindowOpenIntent>;
-
-    /// Non-consuming peek at whether **session-history work is staged** on this
-    /// engine's channels — the history FIFO
-    /// ([`take_pending_history`](Self::take_pending_history)) is non-empty (WHATWG
-    /// HTML §7.4.4 *Non-fragment synchronous "navigations"* — the *URL and history
-    /// update steps*, step 13; §7.4.3 *Reloading and traversing* for the traversal
-    /// actions on the same FIFO), OR the own-context navigation slot
-    /// ([`take_pending_navigation`](Self::take_pending_navigation)) is occupied
-    /// (§7.4.2.2 *Beginning navigation*), OR the `window.open` queue
-    /// ([`take_pending_window_opens`](Self::take_pending_window_opens)) is
-    /// non-empty (§7.2.2.1 *Opening and closing windows*). The predicate itself has
-    /// no spec algorithm — it is a drain-schedule question about those three
-    /// staging channels. The [`has_pending_scroll`](Self::has_pending_scroll) shape:
-    /// **peek, don't consume** — the shell's drain remains the single drain point.
+    /// Whether history actions wait for
+    /// [`take_pending_history`](Self::take_pending_history), without taking them.
     ///
-    /// A shell that drains in a *loop* needs "is anything still staged?" as a
-    /// question, and all three drains above answer it only by destroying it — such a
-    /// loop's quiescence predicate is the reader.
-    ///
-    /// **Membership, stated intrinsically**: exactly the three channels above — the
-    /// ones this engine stages session-history and navigation intent onto. That is
-    /// the whole rule at this layer. The three channels a caller might reach for and
-    /// must not — [`take_pending_storage_changes`](Self::take_pending_storage_changes),
-    /// [`take_pending_idb_versionchange_requests`](Self::take_pending_idb_versionchange_requests),
-    /// [`take_pending_focus`](Self::take_pending_focus) — plus
-    /// [`take_pending_scroll`](Self::take_pending_scroll), are not session-history
-    /// staging at all; each has its own drain point. `window.open` IS included
-    /// despite being §7.2.2.1 rather than session history, because it is staged and
-    /// drained on the same schedule as the other two and stranding it would leak an
-    /// intent onto a runtime the next navigation replaces.
-    ///
-    /// **⚠ The consumer-side rule, and why it is NOT stated as an invariant here.**
-    /// A drain loop is correct only while *predicate set ≡ the set its own Phase 1
-    /// consumes*: predicate ⊃ consumed spins to the loop's round cap on work no
-    /// iteration can drain; predicate ⊂ consumed exits "quiescent" with residue
-    /// staged. That equivalence is **per consumer**, not a property this trait can
-    /// assert — and it already fails for one shape in tree:
-    /// `DrainCoordinator::drain_same_turn`'s Phase 1 consumes all three, but
-    /// `drain_synchronous_updates`' Phase 1 is Phase 1a+1b only and does **not**
-    /// consume [`take_pending_navigation`](Self::take_pending_navigation), so a loop
-    /// built on that shape would read this predicate as ⊃ its consumed set and
-    /// cap-loop on a held navigation. (That shape is exactly what the fenced
-    /// residue-bounding slice is designed around — see `elidex-shell`
-    /// `app/drain_host/mod.rs`.) So: adding a channel here is governed by the
-    /// intrinsic rule above; whether *this* predicate is the right question for a
-    /// given drain loop is that loop's own obligation to check.
+    /// A drain loop that goes on while something is staged also asks for the requests of
+    /// the document ([`has_outbound_requests`](crate::has_outbound_requests)), which are
+    /// in the DOM: an engine cannot read it while it is unbound. Everything such a loop
+    /// asks for is taken by its own iteration, or the loop does not end.
     #[must_use]
-    fn has_pending_session_history_work(&self) -> bool;
+    fn has_pending_history(&self) -> bool;
 
     /// Push the authoritative session-history position — the current entry's
     /// 0-based `index` and total `length` — together (so they never desync) after
@@ -701,8 +648,14 @@ pub trait HostDriver {
 
     // ── host-resource install (construction-adjacent) ──────────────────────
 
-    /// Install the `NetworkHandle` the `fetch()` host global uses. Without one,
-    /// every `fetch()` rejects with a `TypeError`.
+    /// Install the network handle before the first request. Without a handle,
+    /// the next eligible tick delivers a network failure for pending fetches.
+    /// Reinstalling the same handle is a no-op.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a different handle is already installed or if this VM
+    /// has already submitted a request without a handle.
     fn install_network_handle(&mut self, handle: std::rc::Rc<elidex_net::broker::NetworkHandle>);
 
     /// Install the per-origin IndexedDB backend. When none is installed, the

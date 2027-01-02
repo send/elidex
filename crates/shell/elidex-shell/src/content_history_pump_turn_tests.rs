@@ -32,12 +32,14 @@
 //! disconnected harness (a cross-document rebuild would commit an error document — exercised elsewhere).
 
 use elidex_navigation::{DrainCoordinator, DrainHost};
-use elidex_script_session::HostDriver;
+use elidex_script_session::{take_script_request, take_window_opens, HostDriver};
 
 use super::test_support::{
-    base, build_test_content_state_with_url, count_pictures, drain_browser, seed_same_document_pair,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, eval, eval_request,
+    requests_wait, seed_same_document_pair, serve_page, url,
 };
 use crate::ipc::BrowserToContent;
+use crate::net_test_support::sent_requests;
 
 /// **:416 — a queued traversal applies BEFORE a held direct navigate.** A prior turn
 /// queued a same-document `back()`; a direct `Navigate` is HELD this turn. The pump
@@ -61,7 +63,7 @@ fn queued_traversal_applies_before_a_held_direct_navigate() {
     state
         .nav_controller
         .push_same_document(url::Url::parse("https://example.com/b").unwrap()); // 2: /b, cursor here
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -135,7 +137,7 @@ fn popstate_staged_pushstate_applied_with_held_navigate_fresh_and_buffered() {
             base(),
         );
         seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-        let _ = state.pipeline.runtime.vm().eval("history.back();");
+        eval(&mut state.pipeline, "history.back();");
         let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
         drain_browser(&browser);
 
@@ -182,7 +184,7 @@ fn queued_shutdown_preempts_the_phase2_apply() {
         base(),
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -215,20 +217,17 @@ fn queued_shutdown_preempts_the_phase2_apply() {
 /// 1a + 1b), NOT the full `drain_synchronous_phase` (which also runs Phase 1c). So when
 /// a prior-turn same-document `back()` applies at step 3 and its `popstate` handler
 /// calls a CROSS-document `location.assign`, that navigation is NOT applied at the top:
-/// it stays staged in `pending_navigation` past the step-4 held-input dispatch, so the
+/// it waits on the document past the step-4 held-input dispatch, so the
 /// input hits the PRE-navigation document, and the cross-document nav applies only at
 /// the step-6 bottom full drain (a later task — WHATWG HTML: `location.assign` completes
 /// in a later task than an already-pending input). A whole-body top drain would apply it
 /// at step 3, blocking-loading /other and rebuilding `state.pipeline` before the held
 /// `MouseClick`/`KeyDown` dispatched → the input would hit the wrong document.
 ///
-/// Pinned STRUCTURALLY (harness-independent): the disconnected harness cannot perform a
-/// successful cross-document load, so this asserts the seam
-/// contract directly — the top updates-drain leaves `pending_navigation` staged, and the
-/// full drain (the step-6 role) is the one that consumes it via Phase 1c. The connected
-/// rebuild-then-input-hit is out of harness scope; the ordering is guaranteed BY
-/// CONSTRUCTION (step 4 dispatches strictly between the 1a/1b top drain and the 1c bottom
-/// drain).
+/// This asserts the contract of the two drains: the top updates-drain leaves the request
+/// on the document and loads nothing, and the full drain (the step-6 role) is the one
+/// that takes it via Phase 1c and loads its URL. Step 4 dispatches strictly between the
+/// 1a/1b top drain and the 1c bottom drain.
 #[test]
 fn popstate_cross_document_navigation_deferred_below_held_input() {
     let (mut state, browser) = build_test_content_state_with_url(
@@ -239,45 +238,51 @@ fn popstate_cross_document_navigation_deferred_below_held_input() {
         base(),
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
         state.traversal_queue().has_pending_traversal(),
         "a prior turn queued the same-document back()"
     );
     drain_browser(&browser);
+    let other2 = url("https://example.com/other2");
+    serve_page(&mut state, &other2, "<p>other</p>");
+    let network = std::rc::Rc::clone(&state.pipeline.network_handle);
 
     // === step 3 === run_deferred_traversals applies the back() → fires popstate →
-    // its handler stages a CROSS-document location.assign in pending_navigation. The
+    // its handler requests a CROSS-document location.assign. The
     // updates-only TOP drain runs Phase 1a + 1b but NOT Phase 1c, so it does NOT apply
     // that navigation.
     let _ = DrainCoordinator::run_deferred_traversals(&mut state);
     let _ = DrainCoordinator::drain_synchronous_updates(&mut state);
 
-    // The cross-document navigation SURVIVED the top drain — it is still staged (the
+    // The cross-document navigation SURVIVED the top drain — it still waits (the
     // updates-only drain deferred Phase 1c). So a held MouseClick/KeyDown dispatched at
     // step 4 hits the PRE-nav document; the nav applies only at the step-6 bottom drain.
-    // (Consuming assertion — no non-mutating peek exists; that it is still takeable is
-    // the proof it was not drained at the top.)
-    assert!(
-        state.pipeline.runtime.take_pending_navigation().is_some(),
+    assert!(sent_requests(&network).is_empty());
+    let asked = take_script_request(&mut state.pipeline.dom, state.pipeline.document);
+    assert_eq!(
+        asked.map(|navigation| navigation.url).as_deref(),
+        Some("https://example.com/other"),
         "the popstate-staged cross-document location.assign was NOT applied by the \
          updates-only top drain (Phase 1c deferred to the bottom full drain)"
     );
 
     // Complement: the FULL drain (the step-6 bottom drain's role) IS the sole drain of
-    // a cross-document `pending_navigation` — Phase 1c consumes it. Stage one directly
+    // a cross-document navigation — Phase 1c takes it. Request one directly
     // and confirm `drain_synchronous_phase` takes it.
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("location.assign('https://example.com/other2');");
-    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
-    assert!(
-        state.pipeline.runtime.take_pending_navigation().is_none(),
-        "the full drain (step-6 role) runs Phase 1c and consumes the cross-document nav"
+    eval_request(
+        &mut state.pipeline,
+        "location.assign('https://example.com/other2');",
     );
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(
+        sent_requests(&network),
+        ["GET https://example.com/other2"],
+        "the full drain (step-6 role) runs Phase 1c and performs the cross-document nav"
+    );
+    assert_eq!(state.pipeline.url.as_ref(), Some(&other2));
+    assert!(!requests_wait(&state.pipeline));
 }
 
 /// **HOLE A — `route_window_opens` fails closed after a mid-drain teardown.** In a pump
@@ -291,18 +296,17 @@ fn popstate_cross_document_navigation_deferred_below_held_input() {
 /// The disconnected harness cannot drive a real SW-wait teardown, so this pins the SEAM
 /// guard directly: with the document already destroyed (as drain-1 would leave it) and a
 /// `window.open` popup staged, the drain-2 entry point must NOT consume the pending open
-/// nor ship. Fail-before-fix witnesses: the open stays QUEUED (the guard returned before
-/// `take_pending_window_opens`) and zero display lists are sent (unguarded,
+/// nor ship. Two witnesses: the open stays QUEUED (the guard returned before
+/// `take_window_opens`) and zero display lists are sent (unguarded,
 /// `route_window_opens` takes the open, routes an `OpenNewTab`, and ships its frame).
 #[test]
 fn route_window_opens_fails_closed_after_mid_drain_teardown() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     // Stage a `window.open` popup — a Phase-1a intent the drain-2 seam would route.
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("window.open('https://example.com/popup');");
+    eval_request(
+        &mut state.pipeline,
+        "window.open('https://example.com/popup');",
+    );
     // Simulate drain-1's teardown: the SW-wait `Shutdown` already destroyed the document.
     state.pipeline.destroy();
     drain_browser(&browser);
@@ -315,12 +319,10 @@ fn route_window_opens_fails_closed_after_mid_drain_teardown() {
         0,
         "HOLE A — a torn-down pipeline's drain-2 route_window_opens ships nothing"
     );
-    assert!(
-        !state
-            .pipeline
-            .runtime
-            .take_pending_window_opens()
-            .is_empty(),
+    let opens = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+    assert_eq!(
+        opens.len(),
+        1,
         "HOLE A — the seam returned at its entry guard BEFORE taking the window-open \
          (unguarded it would have consumed + routed it)"
     );
@@ -345,11 +347,7 @@ fn ship_frame_fails_closed_after_mid_drain_teardown() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     // A co-staged synchronous history update — the own-context effect that makes
     // `ship_if_needed` want to ship at the end of the drain.
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.pushState(null, '', '/a');");
+    eval(&mut state.pipeline, "history.pushState(null, '', '/a');");
     // Simulate the mid-drain teardown: Phase-1c's SW-wait `Shutdown` already destroyed it.
     state.pipeline.destroy();
     drain_browser(&browser);

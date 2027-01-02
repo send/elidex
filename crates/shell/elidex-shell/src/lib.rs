@@ -17,17 +17,20 @@ mod app;
 pub(crate) mod chrome;
 mod content;
 mod document_activation;
+#[cfg(test)]
+use document_activation::build_pipeline_from_loaded;
 pub(crate) use document_activation::PreEvalFrameInputs;
-pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
 use document_activation::{DocumentActivation, DocumentGeneration, DocumentInput};
 mod gpu;
 pub mod ipc;
 mod key_dispatch;
 pub(crate) mod key_map;
+mod layout_reader;
 mod pipeline;
 mod shortcuts;
 mod task_turn;
-pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
+use pipeline::build_pipeline_interactive;
+pub use pipeline::PreEvalFrameState;
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
 // `crate::build_pipeline_*` call site stays identical.
@@ -78,9 +81,7 @@ mod screen;
 mod screen_list;
 use elidex_plugin::{EngineMode, Size, ViewportOverflow};
 use elidex_render::DisplayList;
-use elidex_script_session::{
-    DomApiError, DomApiErrorKind, HostDriver, ScriptContext, ScriptEngine, SessionCore,
-};
+use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::{resolve_styles_with_compat, StyleInputs};
 use elidex_text::FontDatabase;
 use screen::{FrameDuties, LayoutRun, Screen};
@@ -218,7 +219,7 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// Includes script execution phase: `<script>` tags are evaluated after
 /// initial style resolution, followed by re-resolution and layout.
 ///
-/// Delegates to [`build_pipeline_interactive`] and returns only the display list.
+/// Run the initial scripts and bounded host turns, returning the display list.
 #[must_use]
 pub fn build_pipeline(html: &str, css: &str) -> Arc<DisplayList> {
     let mut result = build_pipeline_interactive(html, css);
@@ -237,9 +238,6 @@ fn finish_static_tasks(result: &mut PipelineResult) {
             break;
         };
         changed |= dirty;
-        if !result.runtime.has_queued_tasks() {
-            break;
-        }
     }
     if changed {
         result.render_after_tasks();
@@ -257,8 +255,9 @@ fn finish_static_tasks(result: &mut PipelineResult) {
 #[allow(clippy::struct_excessive_bools)] // Independent facts of one document.
 pub struct PipelineResult {
     stylesheet_completions: Vec<elidex_navigation::loader::StylesheetCompletion>,
-    pending_initial_scripts: Option<Vec<elidex_navigation::ResolvedScript>>,
     generation: DocumentGeneration,
+    /// Parent notification for this frame document, taken at a turn boundary.
+    parent_load: Option<DocumentGeneration>,
     /// The display list of the page. A build makes a new one.
     pub display_list: Arc<DisplayList>,
     // Retire before the document and its network handle, including on unwind.
@@ -344,6 +343,7 @@ pub struct PipelineResult {
     /// The version of the tree in the list of the last update. `None`: no update has built
     /// a list yet. A paint without the settling before it is no update.
     listed_version: Option<u64>,
+    listed_scroll: u64,
     /// An update is due for a reason that the version does not show. An update clears it
     /// before it settles, so a reason that is raised later stays for the next one.
     update_due: bool,
@@ -356,26 +356,12 @@ pub struct PipelineResult {
 /// stays while the document is hidden (HTML §8.1.7.3 "update the rendering" step 3).
 struct ToldViewport(Size);
 
-struct ScreenRead {
-    document_url: url::Url,
-    screen: Screen,
-    animations: AnimationEngine,
-}
-
-impl std::fmt::Debug for ScreenRead {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScreenRead")
-            .field("document", &self.screen.document)
-            .finish_non_exhaustive()
-    }
-}
-
 fn screen_sheets(
     dom: &mut EcsDom,
     document: Entity,
     registry: &Arc<elidex_plugin::CssPropertyRegistry>,
-) -> Vec<Arc<Stylesheet>> {
-    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
+) -> Vec<elidex_style::sheets::OwnerSheet> {
+    elidex_dom_api::collect_document_stylesheets(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
@@ -386,157 +372,17 @@ fn screen_sheets(
 
 fn screen_cascade(
     dom: &mut EcsDom,
-    sheets: &[Arc<Stylesheet>],
+    sheets: &[elidex_style::sheets::OwnerSheet],
     base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
-    let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
+    let refs = elidex_style::sheets::applicable(sheets, &media);
     resolve_with_mode(dom, &refs, base, viewport, media, mode)
 }
 
-impl ScreenRead {
-    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
-        // The reader can outlive the call that bound it to the VM.
-        let entry = elidex_layout::LayoutEntry::capture();
-        self.screen.base =
-            elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
-        let current = self.screen.current_at(dom, FrameDuties::Open, entry);
-        if !current {
-            elidex_stack::ensure_render_entry().map_err(|_| DomApiError {
-                kind: DomApiErrorKind::StackExhausted,
-                message: "Insufficient stack for synchronous layout".into(),
-            })?;
-        }
-        capture_before_change(dom, self.screen.document);
-        let kept = current || self.run_pass(dom, FrameDuties::Open, entry) == LayoutRun::Kept;
-        #[cfg(not(test))]
-        let _ = (target, kept);
-        #[cfg(test)]
-        if kept && screen::check::enabled() {
-            let document = self.screen.document;
-            let rerun = screen::check::Rerun::start(dom, document, Some(target));
-            let _ = self.run_pass(dom, rerun.duties(), entry);
-            rerun.finish(dom, document, Some(target));
-        }
-        Ok(())
-    }
-
-    fn pay_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
-        let document = self.screen.document;
-        if dom.world().satisfies::<&screen::BoxesOwed>(document) {
-            self.update_layout(dom, target)?;
-        }
-        Ok(())
-    }
-
-    fn run_pass(
-        &mut self,
-        dom: &mut EcsDom,
-        duties: FrameDuties,
-        entry: elidex_layout::LayoutEntry,
-    ) -> LayoutRun {
-        let screen = &self.screen;
-        let pass = screen.begin(dom, &mut self.animations, duties, entry);
-        animation::apply_samples(
-            dom,
-            screen.document,
-            &screen.registry,
-            screen.viewport,
-            screen.media.resolution_dppx,
-            &self.animations,
-        );
-        pass.finish(dom)
-    }
-}
-
-impl elidex_script_session::LayoutReader for ScreenRead {
-    fn document_url_changed(&mut self, url: &url::Url) {
-        self.document_url.clone_from(url);
-    }
-    fn refresh(
-        &mut self,
-        dom: &mut EcsDom,
-        target: Entity,
-        property: &str,
-    ) -> Result<bool, DomApiError> {
-        let name = if property.starts_with("--") {
-            "--*"
-        } else {
-            property
-        };
-        elidex_plugin::tally::count("script-reads", name);
-        self.update_layout(dom, target)?;
-        Ok(elidex_layout::geometry_applies(dom, target, property))
-    }
-
-    fn style_path(
-        &mut self,
-        dom: &mut EcsDom,
-        target: Entity,
-    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError> {
-        let document = self.screen.document;
-        let published = dom
-            .world()
-            .satisfies::<&elidex_plugin::ComputedStyle>(target);
-        if published {
-            if !dom.world().satisfies::<&screen::AnsweredByPath>(document) {
-                return Ok(None);
-            }
-            // A sample is written over the published style only.
-            if animation::has_effect(dom, target) {
-                self.pay_boxes(dom, target)?;
-                return Ok(None);
-            }
-        }
-        self.screen.base = elidex_dom_api::api_base_url(dom, document, &self.document_url);
-        let path = self.screen.style_path(dom, target);
-        elidex_plugin::tally::count(
-            "style-reads",
-            match (path.is_some(), published) {
-                (true, true) => "path-of-a-styled-element",
-                (true, false) => "path-of-a-new-element",
-                (false, _) => "no-path",
-            },
-        );
-        if path.is_some() {
-            let _ = dom.world_mut().insert_one(document, screen::AnsweredByPath);
-            if !published {
-                let _ = dom.world_mut().insert_one(document, screen::BoxesOwed);
-            }
-        } else if !published {
-            self.update_layout(dom, target)?;
-        }
-        Ok(path)
-    }
-
-    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
-        self.pay_boxes(dom, target)
-    }
-
-    fn rendered_text(
-        &mut self,
-        dom: &mut EcsDom,
-        target: Entity,
-    ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
-        self.update_layout(dom, target)?;
-        Ok(elidex_layout::rendered_text_items(dom, target))
-    }
-}
-
 impl PipelineResult {
-    fn bind_layout_reader(&mut self) {
-        self.session.set_layout_reader(ScreenRead {
-            document_url: self
-                .runtime
-                .current_url()
-                .unwrap_or_else(elidex_ecs::about_blank_url),
-            screen: Screen::from(&*self),
-            animations: self.animation_engine.clone(),
-        });
-    }
-
     pub(crate) fn is_visible(&self) -> bool {
         self.dom.document_is_visible(self.document)
     }
@@ -828,7 +674,7 @@ impl PipelineResult {
             let mut resize = elidex_script_session::DispatchEvent::new_composed("resize", window);
             resize.bubbles = false;
             resize.cancelable = false;
-            self.dispatch_event(&mut resize);
+            self.dispatch_during_turn(&mut resize);
         }
         told.is_ok()
     }

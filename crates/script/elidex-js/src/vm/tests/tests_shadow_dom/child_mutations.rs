@@ -275,3 +275,153 @@ fn declarative_reuse_during_a_backup_reaction_drains_the_new_batch() {
     ]);
     assert_eq!(out, "new,in,attribute,set,returned,nested,out,promise");
 }
+
+#[test]
+fn shadow_root_is_not_a_child_argument() {
+    for mode in ["open", "closed"] {
+        for populated in [false, true] {
+            let mut dom = EcsDom::new();
+            let doc = build_doc(&mut dom);
+            let mut vm = Vm::new();
+            let mut session = SessionCore::new();
+            #[allow(unsafe_code)]
+            unsafe {
+                bind_vm(&mut vm, &mut session, &mut dom, doc);
+            }
+            vm.eval(&PRELUDE.replace("open", mode)).unwrap();
+            vm.eval(
+                "globalThis.s=document.createElement('slot');
+                sr.appendChild(s);
+                globalThis.x=document.createElement('span');
+                host.setAttribute('x','');
+                globalThis.other=document.createElement('div').attachShadow({mode:'open'});",
+            )
+            .unwrap();
+            if populated {
+                vm.eval("host.appendChild(x);").unwrap();
+            }
+            vm.eval(
+                "globalThis.fired=0;
+                s.addEventListener('slotchange',()=>fired++);
+                new MutationObserver(()=>fired++).observe(host,{childList:true});",
+            )
+            .unwrap();
+            let result = vm.eval(
+                "(() => {
+                const n=document.createElement('i');
+                for(const op of [()=>host.removeChild(sr),()=>host.insertBefore(n,sr),()=>host.replaceChild(n,sr)]){
+                    try {op(); return 'accepted';} catch(e){if(e.name!=='NotFoundError')return e.name;}
+                }
+                if (x.parentNode===host) {
+                    const attr=host.getAttributeNode('x');
+                    for(const child of [sr,other,attr]){
+                        for(const op of [()=>host.replaceChild(child,sr),()=>host.insertBefore(child,sr)]){
+                            try {op(); return 'moved';} catch(e){}
+                            if(sr.host!==host || !sr.isConnected)return 'detached';
+                        }
+                    }
+                }
+                return 'ok';
+            })()",
+            ).unwrap();
+            let JsValue::String(id) = result else {
+                panic!("{result:?}")
+            };
+            assert_eq!(vm.inner.strings.get_utf8(id), "ok");
+            let expected = if populated {
+                "x.parentNode===host && s.assignedNodes().length===1 && s.assignedNodes()[0]===x"
+            } else {
+                "x.parentNode===null && s.assignedNodes().length===0"
+            };
+            let observed = vm
+                .eval(&format!(
+                    "fired===0 && sr.host===host && sr.isConnected && {expected}"
+                ))
+                .unwrap();
+            vm.unbind();
+            assert!(matches!(observed, JsValue::Boolean(true)));
+        }
+    }
+}
+
+#[test]
+fn parsed_cloned_and_imported_hosts_use_their_own_first_slot() {
+    use elidex_html_parser::{parse_html, parse_strict, ParseDocumentOptions};
+    let html = "<!DOCTYPE html><html><head></head><body><div id=source><template shadowrootmode=open shadowrootclonable><slot name=n></slot><slot name=n></slot></template><span slot=n></span></div></body></html>";
+    for parsed in [
+        parse_strict(ParseDocumentOptions::PAGE, html).unwrap(),
+        parse_html(ParseDocumentOptions::PAGE, html),
+    ] {
+        let mut dom = parsed.dom;
+        let doc = parsed.document;
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        vm.eval(
+            "const original = document.getElementById('source');
+            const copy = original.cloneNode(true);
+            const imported = document.importNode(original, true);
+            copy.id = 'copy'; imported.id = 'imported';
+            document.body.appendChild(copy); document.body.appendChild(imported);",
+        )
+        .unwrap();
+        vm.unbind();
+        let source = dom.find_by_id(doc, "source").unwrap();
+        let root = dom.get_shadow_root(source).unwrap();
+        let first = dom.children(root)[0];
+        for renamed in [false, true] {
+            if renamed {
+                dom.set_attribute(first, "name", "other");
+            }
+            for id in ["source", "copy", "imported"] {
+                let host = dom.find_by_id(doc, id).unwrap();
+                let shadow = dom.get_shadow_root(host).unwrap();
+                let slots = dom.children(shadow);
+                assert_eq!(slots.len(), 2);
+                assert_eq!(slots[0] == first, host == source);
+                let member = dom.children(host)[0];
+                let index = usize::from(renamed && host == source);
+                let expected = slots[index];
+                dom.retire_root_projection_fixture(shadow);
+                assert_eq!(dom.current_assigned_slot(member, true), Some(expected));
+                assert_eq!(dom.historical_assigned_slot(member), Some(expected));
+                assert_eq!(dom.assigned_nodes(expected, false), [member]);
+                assert!(dom.assigned_nodes(slots[1 - index], false).is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn named_slot_reads_follow_reentrant_changes_across_checkpoints() {
+    // DOM §§4.2.2.4, 4.3. A listener can change the first slot before
+    // the next notification. A previously returned list stays a snapshot.
+    for warm in ["", "a.assignedNodes(); b.assignedNodes();"] {
+        let log = log_after(&[
+            "globalThis.log = [];
+             globalThis.a = document.createElement('slot');
+             globalThis.b = document.createElement('slot');
+             globalThis.x = document.createElement('i');
+             sr.appendChild(a);
+             sr.appendChild(b);
+             host.appendChild(x);",
+            warm,
+            "a.addEventListener('slotchange', () => {
+                 const before = a.assignedNodes();
+                 log.push(before.length);
+                 if (before.length === 0) {
+                     a.removeAttribute('name');
+                     log.push(before.length, a.assignedNodes()[0] === x,
+                              b.assignedNodes().length, x.assignedSlot === a);
+                 }
+             });
+             a.setAttribute('name', 'other');
+             log.push(x.assignedSlot === b);",
+            "log.push(a.assignedElements()[0] === x);",
+        ]);
+        assert_eq!(log, "true,0,0,true,0,true,1,true");
+    }
+}

@@ -13,6 +13,13 @@ pub struct WantedScroll(pub Vector);
 /// The committed scroll offset of `target`, zero if it has none.
 #[must_use]
 pub fn scroll_offset(dom: &EcsDom, target: Entity) -> Vector {
+    if !dom.is_document_root(target) && !dom.is_connected(target) {
+        return Vector::<f32>::ZERO;
+    }
+    stored_offset(dom, target)
+}
+
+fn stored_offset(dom: &EcsDom, target: Entity) -> Vector {
     dom.world()
         .get::<&ScrollState>(target)
         .map_or(Vector::<f32>::ZERO, |state| state.scroll_offset)
@@ -28,15 +35,63 @@ pub fn commit_scroll(
     client_size: Size,
     wanted: Option<Vector>,
 ) -> bool {
-    let before = scroll_offset(dom, target);
+    let before = stored_offset(dom, target);
     let mut state = ScrollState {
+        min: Vector::<f32>::ZERO,
         scroll_offset: wanted.unwrap_or(before),
         scroll_size,
         client_size,
     };
     state.clamp_scroll();
     let moved = state.scroll_offset != before;
-    dom.world_mut().insert_one(target, state).is_ok() && moved
+    if dom.world_mut().insert_one(target, state).is_err() || !moved {
+        return false;
+    }
+    if let Some(doc) = dom.document_root() {
+        let revision = dom.world().get::<&ScrollRevision>(doc).map_or(0, |v| v.0);
+        let _ = dom
+            .world_mut()
+            .insert_one(doc, ScrollRevision(revision.wrapping_add(1)));
+    }
+    true
+}
+
+/// Version of committed offsets on this document. Not a layout input.
+#[derive(Clone, Copy, Default)]
+pub struct ScrollRevision(pub u64);
+
+/// CSSOM View §6. A disconnected box cannot be scrolled.
+pub fn scroll_to(dom: &mut EcsDom, target: Entity, wanted: Vector) -> bool {
+    if !dom.is_connected(target) {
+        return false;
+    }
+    let Some((content, client)) = dom
+        .world()
+        .get::<&ScrollState>(target)
+        .ok()
+        .map(|s| (s.scroll_size, s.client_size))
+    else {
+        return false;
+    };
+    commit_scroll(dom, target, content, client, Some(wanted))
+}
+
+/// Reconcile only after screen layout. Detaching and reattaching in the
+/// same document between two layouts preserves the offset.
+pub fn reconcile_scroll(dom: &mut EcsDom, areas: impl Iterator<Item = (Entity, Size, Size)>) {
+    let mut stale: std::collections::HashSet<_> = dom
+        .world()
+        .query::<(Entity, &ScrollState)>()
+        .iter()
+        .filter_map(|(e, _)| (!dom.is_document_root(e)).then_some(e))
+        .collect();
+    for (node, content, client) in areas {
+        stale.remove(&node);
+        commit_scroll(dom, node, content, client, None);
+    }
+    for node in stale {
+        let _ = dom.world_mut().remove_one::<ScrollState>(node);
+    }
 }
 
 #[cfg(test)]

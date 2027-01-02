@@ -56,7 +56,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::{DialogReturnValue, Entity, IsModalDialog, NodeKind};
+use elidex_ecs::{DialogReturnValue, Entity, IsModalDialog};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -104,19 +104,7 @@ fn require_dialog_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLDialogElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "dialog") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLDialogElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLDialogElement", method, "dialog")
 }
 
 // ---------------------------------------------------------------------------
@@ -343,7 +331,7 @@ fn dialog_close(
         let close_sid = ctx.vm.well_known.close;
         let _ = super::event_target_dispatch::dispatch_simple_event(
             ctx, entity, close_sid, /*bubbles=*/ false, /*cancelable=*/ false,
-        )?;
+        );
     }
     Ok(JsValue::Undefined)
 }

@@ -1,6 +1,6 @@
 use super::*;
 use elidex_ecs::SummarySlots;
-use elidex_form::FormControlState;
+use elidex_form::OptionLabel;
 
 const BOTH: [&str; 2] = ["T", "G"];
 const MOVE:&str="globalThis.tr=document.createElement('tr'); document.body.appendChild(tr); tr.appendChild(byId('cell'))";
@@ -165,29 +165,18 @@ fn m4_option_label() {
             "<select id='select'><option id='option'>label</option></select>",
             "option::before{content:'x'}",
         );
-        let select = id(&p, "select");
-        let seed = |p: &PipelineResult| {
-            p.dom
-                .world()
-                .get::<&mut FormControlState>(select)
-                .unwrap()
-                .options[0]
-                .text = "sentinel".into();
+        // The label that layout and paint read is kept on the option. A pass that writes
+        // it brings it back.
+        let option = id(&p, "option");
+        let seed = |p: &mut PipelineResult| {
+            let _ = p.dom.world_mut().remove_one::<OptionLabel>(option);
         };
-        let survived = |p: &PipelineResult| {
-            p.dom
-                .world()
-                .get::<&FormControlState>(select)
-                .unwrap()
-                .options[0]
-                .text
-                == "sentinel"
-        };
-        seed(&p);
+        let survived = |p: &PipelineResult| p.dom.world().get::<&OptionLabel>(option).is_err();
+        seed(&mut p);
         pass(&mut p, r);
         produced(&p, "option");
         let result = survived(&p);
-        seed(&p);
+        seed(&mut p);
         eval(
             &mut p,
             "byId('option').appendChild(document.createTextNode('z'))",

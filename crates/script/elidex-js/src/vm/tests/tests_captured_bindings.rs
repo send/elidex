@@ -125,6 +125,25 @@ fn walks_over_unseen_scopes_stop_at_a_scope_already_done() {
     assert_eq!(marked, blocks);
 }
 
+/// Nothing captures a binding of an environment that is not part of a frame.
+#[test]
+fn a_binding_of_a_root_is_not_marked_for_an_unseen_scope() {
+    let source = "let a; { let b; () => 0; }";
+    for parsed in [crate::parse_script(source), crate::parse_module(source)] {
+        let mut analysis = crate::analyze_scopes(&parsed.program);
+        let arrow = (0..analysis.scopes.len())
+            .find(|&i| analysis.scopes[i].kind == ScopeKind::Function)
+            .expect("the arrow");
+        analysis.mark_unseen([arrow]);
+        let captured = |name| {
+            let name = parsed.program.interner.lookup(name);
+            analysis.scopes.iter().any(|s| s.is_captured(name))
+        };
+        assert!(captured("b"));
+        assert!(!captured("a"), "{:?}", parsed.program.kind);
+    }
+}
+
 // ------------------------------------------- one case per way of reference
 
 /// Each body runs twice as the body of a loop over `n` and adds to `r`.

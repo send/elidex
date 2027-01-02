@@ -4,7 +4,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_plugin::EventPayload;
-use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags};
+use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags, DispatchOutcome};
 
 use super::super::event_state::{
     EventData, EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
@@ -181,7 +181,7 @@ impl VmInner {
             EventPayload::HashChange(_) => EventInterface::HashChange,
             EventPayload::Mouse(_) => EventInterface::Mouse,
             EventPayload::Keyboard(_) => EventInterface::Keyboard,
-            EventPayload::Focus(_) => EventInterface::Focus,
+            EventPayload::Focus => EventInterface::Focus,
             EventPayload::Wheel(_) => EventInterface::Wheel,
             EventPayload::Input(_) => EventInterface::Input,
             EventPayload::Clipboard(_) => EventInterface::Clipboard,
@@ -208,8 +208,10 @@ impl VmInner {
         };
         g.seed_dispatch_payload(&event.payload, &mut state);
         state.data.visit_values(|value| g.stack.push(value));
-        if let Some(related) = state.related.object() {
-            g.stack.push(JsValue::Object(related));
+        if let Some(node) = event.related_target {
+            let wrapper = g.create_element_wrapper(node);
+            g.stack.push(JsValue::Object(wrapper));
+            state.related = RelatedTarget::Node(node, wrapper);
         }
         let kind = event_kind(state, type_sid, init, event.flags, passive);
         let id = g.publish_event(prototype, kind);
@@ -227,7 +229,7 @@ impl VmInner {
             EventPayload::Mouse(_)
                 | EventPayload::Wheel(_)
                 | EventPayload::Keyboard(_)
-                | EventPayload::Focus(_)
+                | EventPayload::Focus
                 | EventPayload::Input(_)
                 | EventPayload::Composition(_)
         ) {
@@ -275,12 +277,6 @@ impl VmInner {
                     base: elidex_plugin::MouseEventInit::default(),
                     extra: MouseExtra::Wheel(data.clone()),
                 }));
-            }
-            EventPayload::Focus(data) => {
-                if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
-                    let wrapper = self.create_element_wrapper(node);
-                    state.related = RelatedTarget::Node(node, wrapper);
-                }
             }
             _ => state.data = self.non_ui_event_data(payload),
         }
@@ -401,7 +397,7 @@ impl VmInner {
         self.event_state_mut(id).related = endpoint;
     }
 
-    pub(super) fn event_state_mut(&mut self, id: ObjectId) -> &mut EventState {
+    pub(in crate::vm) fn event_state_mut(&mut self, id: ObjectId) -> &mut EventState {
         let ObjectKind::Event { state, .. } = &mut self.get_object_mut(id).kind else {
             unreachable!("validated Event")
         };
@@ -423,7 +419,7 @@ impl VmInner {
         state.phase = phase;
     }
 
-    pub(super) fn finish_dispatch(&mut self, id: ObjectId) -> bool {
+    pub(in crate::vm) fn finish_dispatch(&mut self, id: ObjectId) -> DispatchOutcome {
         let ObjectKind::Event {
             state,
             composed_path,
@@ -438,10 +434,11 @@ impl VmInner {
         state.current = None;
         state.phase = elidex_plugin::EventPhase::None;
         state.boundaries = Vec::new();
+        state.dispatching = false;
         *composed_path = None;
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;
-        !*default_prevented
+        DispatchOutcome::from_canceled_flag(*default_prevented)
     }
 
     pub(in crate::vm) fn register_event_global(&mut self) {

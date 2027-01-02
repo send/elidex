@@ -132,6 +132,7 @@ impl FrameThread {
             self.asked = self.channel.send(request).is_ok().then(frame_clock::now);
         }
         self.tell_wish();
+        report_document_load(&mut self.pipeline, &self.channel);
         ControlFlow::Continue(())
     }
 
@@ -300,26 +301,27 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
     let Some(hit) = pipeline.hit_test(click.point) else {
         return;
     };
+    let target = hit.target.entity();
     pipeline.notify_user_activation();
     let mouse_init = mouse_event_init_from_click(click);
     for &event_type in click_event_types(click.button) {
-        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, hit.entity);
+        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, target);
         if event_type == "auxclick" {
             event.cancelable = false;
         }
         if event_type == "click" {
-            elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit.entity);
+            elidex_form::click_dirties_checkedness(&mut pipeline.dom, target);
         }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
         let prevented = pipeline.dispatch_event(&mut event);
         if event_type == "mousedown"
-            && crate::content::caret::follows_mousedown(pipeline, hit.entity, prevented)
+            && crate::content::caret::follows_mousedown(pipeline, target, prevented)
         {
             crate::content::caret::place_on_mousedown(pipeline, &hit, click);
             // The frame owns its own `EcsDom`, so it moves its focus itself, in the
             // order of the parent's `handle_click` (a non-focusable target blurs the
             // current focus inside `set_focus`).
-            crate::content::focus::set_focus(pipeline, hit.entity);
+            crate::content::focus::set_focus(pipeline, target);
         }
     }
 }
@@ -476,6 +478,15 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
     pipeline.runtime.install_window_routes(routes.clone());
     pipeline.run_initial_scripts();
     send_list(pipeline, channel);
-    let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
+    pipeline.parent_load = Some(pipeline.generation);
     true
+}
+
+pub(in crate::content) fn report_document_load(
+    page: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    if let Some(generation) = page.take_parent_load() {
+        let _ = channel.send(IframeToBrowser::DocumentLoaded(generation));
+    }
 }

@@ -3,7 +3,7 @@ use elidex_ecs::InlineFlow;
 use elidex_plugin::{InlineClientRects, LineHeight};
 use elidex_text::{shape_runs, FontStyle, ShapeAxis};
 
-fn fonts() -> FontDatabase {
+pub(super) fn fonts() -> FontDatabase {
     FontDatabase::from_fixtures(
         &[
             include_bytes!("../../../../../../text/elidex-shaping/tests/fixtures/latin.ttf"),
@@ -13,7 +13,7 @@ fn fonts() -> FontDatabase {
     )
 }
 
-fn style() -> ComputedStyle {
+pub(super) fn style() -> ComputedStyle {
     ComputedStyle {
         display: Display::Inline,
         font_family: vec!["serif".into(), "Kana".into()],
@@ -23,7 +23,12 @@ fn style() -> ComputedStyle {
     }
 }
 
-fn element(dom: &mut EcsDom, parent: Entity, style: ComputedStyle, text: &str) -> Entity {
+pub(super) fn element(
+    dom: &mut EcsDom,
+    parent: Entity,
+    style: ComputedStyle,
+    text: &str,
+) -> Entity {
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.world_mut().insert_one(child, style).unwrap();
     dom.append_child(parent, child);
@@ -34,7 +39,7 @@ fn element(dom: &mut EcsDom, parent: Entity, style: ComputedStyle, text: &str) -
     child
 }
 
-fn page(style: ComputedStyle) -> (EcsDom, Entity) {
+pub(super) fn page(style: ComputedStyle) -> (EcsDom, Entity) {
     let mut dom = EcsDom::new();
     let p = dom.create_element_ownerless_fixture("p", Attributes::default());
     dom.world_mut()
@@ -49,7 +54,7 @@ fn page(style: ComputedStyle) -> (EcsDom, Entity) {
     (dom, p)
 }
 
-fn layout(dom: &mut EcsDom, parent: Entity, width: f32) {
+pub(super) fn layout(dom: &mut EcsDom, parent: Entity, width: f32) {
     let children = dom.composed_children(parent);
     layout_inline_context(dom, &children, width, parent, Point::ZERO, &env(&fonts()));
 }
@@ -58,7 +63,7 @@ fn rect(dom: &EcsDom, entity: Entity) -> elidex_plugin::Rect {
     dom.world().get::<&LayoutBox>(entity).unwrap().content
 }
 
-fn near(value: f32, expected: f32) {
+pub(super) fn near(value: f32, expected: f32) {
     assert!((value - expected).abs() < 0.01, "{value} vs {expected}");
 }
 
@@ -148,14 +153,45 @@ fn wrapped_fragments_use_content_height_until_they_fit_on_one_line() {
     let span = element(&mut dom, p, style(), "AB AB");
     layout(&mut dom, p, 16.);
     {
-        let lines = dom.world().get::<&InlineClientRects>(span).unwrap();
-        assert_eq!(lines.0.len(), 2);
-        for line in &lines.0 {
+        let lines = dom.inline_rects(span, Some(0)).unwrap();
+        assert_eq!(lines.len(), 2);
+        for line in &lines {
             near(line.size.height, 10.);
         }
-        near(lines.0[1].origin.y, 30.);
+        near(lines[1].origin.y, 30.);
     }
     layout(&mut dom, p, 100.);
     assert!(dom.world().get::<&InlineClientRects>(span).is_err());
     near(rect(&dom, span).size.height, 10.);
+}
+
+#[test]
+fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
+    let (mut dom, p) = page(style());
+    let first = element(&mut dom, p, style(), "AB AB");
+    let second = element(&mut dom, p, style(), "AB");
+    layout(&mut dom, p, 16.);
+    {
+        let flow = dom.world().get::<&InlineFlow>(first).unwrap();
+        assert!(!flow.fragments[0].lines[0].boxes.spilled());
+        let starts: Vec<_> = flow.fragments[0]
+            .lines
+            .iter()
+            .flat_map(|line| line.boxes.iter().map(|b| (b.element, b.fragment)))
+            .collect();
+        let count = dom.inline_rects(first, Some(0)).unwrap().len();
+        assert!(count > 1);
+        assert_eq!(starts.len(), count + 1);
+        for (index, start) in starts[..count].iter().enumerate() {
+            assert_eq!(*start, (first, index));
+        }
+        assert_eq!(starts[count], (second, 0));
+    }
+    layout(&mut dom, p, 200.);
+    let flow = dom.world().get::<&InlineFlow>(first).unwrap();
+    let line = &flow.fragments[0].lines[0];
+    assert_eq!(line.boxes.len(), 2);
+    assert_eq!(line.boxes[0].before_run, 0);
+    assert_eq!(line.boxes[1].before_run, line.runs.len() - 1);
+    assert!(line.boxes.iter().all(|start| start.fragment == 0));
 }

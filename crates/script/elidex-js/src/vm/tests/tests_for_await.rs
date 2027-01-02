@@ -1,7 +1,6 @@
 //! ECMA-262 §§7.4.4, 14.7.5.7, 7.4.15 and 27.1.5.4.
 //! Compare the trace only after the async function has settled.
-use super::eval_global_string;
-use crate::vm::CompileOptions;
+use super::{assert_eval_bool, eval_global_string, evaluate_module};
 
 fn check(body: &str, expected: &str) {
     let source = format!(
@@ -201,23 +200,14 @@ fn missing_return_skips_await_but_undefined_result_does_not() {
 #[test]
 fn unsupported_module_await_fails_before_evaluation() {
     for statement in ["await side()", "for await (const x of side()) {}"] {
-        let source=format!("globalThis.called=false; function side(){{globalThis.called=true;return []}} try{{ {statement} }}catch(e){{globalThis.error=e instanceof TypeError}}");
-        let parsed = crate::parse_module(&source);
-        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-        let analysis = crate::scope::analyze(&parsed.program);
-        let script = crate::compiler::compile(
-            &parsed.program,
-            &analysis,
-            &source,
-            CompileOptions::not_installed(),
-        )
-        .unwrap();
         let mut vm = super::Vm::new();
-        vm.run_script(script).unwrap();
-        assert!(matches!(
-            vm.eval("error && !called").unwrap(),
-            crate::vm::value::JsValue::Boolean(true)
-        ));
+        vm.eval("var called = false; function side() { called = true; return [] }")
+            .unwrap();
+        let source = format!("side(); try {{ {statement} }} catch {{}}");
+        let reason = evaluate_module(&mut vm, &source).unwrap_err();
+        vm.set_global("reason", reason);
+        assert_eval_bool(&mut vm, "reason instanceof TypeError", true);
+        assert_eval_bool(&mut vm, "called", false);
     }
 }
 

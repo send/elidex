@@ -752,10 +752,13 @@ pub(crate) fn resolve_nav_url(url_str: &str) -> Option<url::Url> {
     url::Url::parse(url_str).ok().filter(nav_scheme_allowed)
 }
 
-/// Parse the reference of a link or of a form's action against `base`, the base URL of
-/// its document (HTML §4.6.5, §4.10.22.3).
-pub(crate) fn parse_nav_url(base: &url::Url, reference: &str) -> Option<url::Url> {
-    base.join(reference).ok()
+/// *Encoding-parse* the reference of a link or of a form's action in the environment of
+/// its document (HTML §4.6.5 step 4, §4.10.22.3 step 14).
+pub(crate) fn parse_nav_url(
+    environment: &elidex_ecs::UrlEnvironment,
+    reference: &str,
+) -> Option<url::Url> {
+    Some(environment.parse(reference).ok()?.into_url())
 }
 
 /// Whether the shell navigates to the scheme of `url`. Logs a refusal.

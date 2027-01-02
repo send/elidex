@@ -92,19 +92,9 @@ fn sheet_elements(document: Entity, dom: &mut EcsDom) -> Arc<[Entity]> {
 pub fn collect_document_stylesheets(
     document: Entity,
     dom: &mut EcsDom,
-    parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
-) -> Vec<Arc<Stylesheet>> {
-    collect_with_registry(document, dom, None, parse_fn)
-}
-
-/// Include the author parser's registry in the cache key. Loader replacement
-/// can install a different link source with the same initial version.
-pub fn collect_with_registry(
-    document: Entity,
-    dom: &mut EcsDom,
     registry: Option<&Arc<elidex_plugin::CssPropertyRegistry>>,
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
-) -> Vec<Arc<Stylesheet>> {
+) -> Vec<elidex_style::sheets::OwnerSheet> {
     let elements = sheet_elements(document, dom);
     let mut sheets = Vec::with_capacity(elements.len());
     for &owner in &*elements {
@@ -126,12 +116,24 @@ mod tests {
     use elidex_ecs::{Attributes, EcsDom, Entity, LinkStylesheet};
     use elidex_script_session::SessionCore;
 
-    use super::{collect_document_stylesheets, CollectedStylesheet};
+    use super::CollectedStylesheet;
     use crate::cssom_sheet::{flush_sheet_mutation, sync_and_get_state};
     use elidex_style::sheets::sheet_version;
 
+    // Only tests inspecting raw parses can discard the owner conditions.
+    fn parsed_sheets(
+        document: Entity,
+        dom: &mut EcsDom,
+        parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
+    ) -> Vec<Arc<Stylesheet>> {
+        super::collect_document_stylesheets(document, dom, None, parse_fn)
+            .into_iter()
+            .map(|sheet| sheet.parsed)
+            .collect()
+    }
+
     /// The injected parser the tests use: the bare `elidex_css` author parser
-    /// wrapped in the `Arc` `collect_document_stylesheets` returns. Production
+    /// wrapped in the `Arc` `parsed_sheets` returns. Production
     /// injects the shell's compat/registry parser instead (S5-6 §4.2 F3); the
     /// re-collection logic under test is parser-agnostic.
     fn parse_author(css: &str) -> Arc<Stylesheet> {
@@ -171,6 +173,161 @@ mod tests {
     }
 
     #[test]
+    fn owner_media_changes_without_reparsing_the_rules() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::Size;
+
+        for append in [append_style, append_loaded_link] {
+            let (mut dom, document) = dom_with_root();
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(document, html));
+            let owner = append(&mut dom, html, "p { background-color: red }");
+            let initial =
+                super::collect_document_stylesheets(document, &mut dom, None, parse_author);
+            assert_eq!(initial.len(), 1);
+            for (attr, expected) in [
+                (Some("   "), [true; 3]),
+                (Some("ALL"), [true; 3]),
+                (Some("not unknown"), [true; 3]),
+                (Some("ScReEn"), [true, false, true]),
+                (Some("screen and, screen"), [true, false, true]),
+                (Some("screen and, print"), [false, true, false]),
+                (Some("unknown"), [false; 3]),
+                (Some("not (unknown)"), [false; 3]),
+                (Some("screen and"), [false; 3]),
+                (Some("print"), [false, true, false]),
+                (Some("screen"), [true, false, true]),
+                (Some("screen and (min-width:600px)"), [true, false, false]),
+                (Some("???"), [false; 3]),
+                (Some("???, print, (max-width: 400px)"), [false, true, true]),
+                (Some(""), [true; 3]),
+                (Some("not all"), [false; 3]),
+                (None, [true; 3]),
+            ] {
+                if let Some(value) = attr {
+                    dom.set_attribute(owner, "media", value);
+                } else {
+                    dom.remove_attribute(owner, "media");
+                }
+                let sheets = super::collect_document_stylesheets(document, &mut dom, None, |_| {
+                    panic!("reparsed for {attr:?}")
+                });
+                assert_eq!(sheets.len(), 1);
+                assert!(Arc::ptr_eq(&sheets[0].parsed, &initial[0].parsed));
+                let matches = [
+                    (800., Medium::Screen),
+                    (800., Medium::Print),
+                    (400., Medium::Screen),
+                ]
+                .map(|(width, medium)| {
+                    let env = MediaEnvironment::for_viewport(Size::new(width, 600.), medium);
+                    sheets[0].applies(&env)
+                });
+                assert_eq!(matches, expected, "{attr:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn owner_and_nested_media_must_both_match() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, EdgeSizes, PageGeometry, Size};
+
+        let size = Size::new(800., 600.);
+        let screen = MediaEnvironment::for_viewport(size, Medium::Screen);
+        let device = PageGeometry {
+            sheet: size,
+            margins: EdgeSizes::uniform(10.),
+        };
+        for append in [append_style, append_loaded_link] {
+            for inner in ["screen", "print"] {
+                let (mut dom, document) = dom_with_root();
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(document, html));
+                let css = format!("@media {inner} {{ html {{ background-color: red }} }}");
+                let owner = append(&mut dom, html, &css);
+                let red = |dom: &EcsDom| {
+                    dom.world()
+                        .get::<&ComputedStyle>(html)
+                        .unwrap()
+                        .background_color
+                        == CssColor::RED
+                };
+                for outer in [Some("screen"), Some("print"), None] {
+                    if let Some(attr) = outer {
+                        dom.set_attribute(owner, "media", attr);
+                    } else {
+                        dom.remove_attribute(owner, "media");
+                    }
+                    let sheets =
+                        super::collect_document_stylesheets(document, &mut dom, None, parse_author);
+                    let refs = elidex_style::sheets::applicable(&sheets, &screen);
+                    elidex_style::resolve_styles(&mut dom, &refs, size);
+                    assert_eq!(red(&dom), inner == "screen" && outer != Some("print"));
+                    let _ = elidex_style::page::prepare_owner_print_style(
+                        &mut dom,
+                        &sheets,
+                        &[],
+                        &|_, _| Vec::new(),
+                        device,
+                        1.,
+                    );
+                    assert_eq!(red(&dom), inner == "print" && outer != Some("screen"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adopted_style_uses_its_new_documents_viewport() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        // Only the active document gets a full walk. Run with each side active.
+        for active_first in [true, false] {
+            let (mut dom, active) = dom_with_root();
+            let other = dom.create_document_node();
+            let [a, b] = if active_first {
+                [active, other]
+            } else {
+                [other, active]
+            };
+            let [first, second] = [a, b].map(|doc| {
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(doc, html));
+                html
+            });
+            let owner = append_style(&mut dom, first, "html { background-color: red }");
+            dom.set_attribute(owner, "media", "(min-width: 600px)");
+            let check = |dom: &mut EcsDom, parent: Option<Entity>, width| {
+                for (doc, html) in [(a, first), (b, second)] {
+                    let sheets = super::collect_document_stylesheets(doc, dom, None, parse_author);
+                    let present = parent == Some(html);
+                    assert_eq!(sheets.len(), usize::from(present));
+                    let size = Size::new(width, 600.);
+                    let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                    let refs = elidex_style::sheets::applicable(&sheets, &media);
+                    let applied = present && width >= 600.;
+                    assert_eq!(refs.len(), usize::from(applied));
+                    if doc == active {
+                        elidex_style::resolve_styles(dom, &refs, size);
+                        let style = dom.world().get::<&ComputedStyle>(html).unwrap();
+                        assert_eq!(style.background_color == CssColor::RED, applied);
+                    }
+                }
+            };
+            check(&mut dom, Some(first), 800.);
+            for (doc, html) in [(b, second), (a, first)] {
+                assert!(dom.adopt(owner, doc));
+                check(&mut dom, None, 800.);
+                assert!(dom.append_child(html, owner));
+                check(&mut dom, Some(html), 400.);
+                check(&mut dom, Some(html), 800.);
+            }
+        }
+    }
+
+    #[test]
     fn style_owner_moves_between_shadow_roots_and_into_document() {
         use elidex_ecs::ShadowRootMode;
         use elidex_plugin::{ComputedStyle, CssColor, Size};
@@ -191,23 +348,52 @@ mod tests {
             node
         });
         let owner = append_style(&mut dom, a, "p { background-color: red }");
+        dom.set_attribute(owner, "media", "(min-width: 600px)");
         for (parent, target) in [(a, first), (b, second), (html, light), (a, first)] {
             if dom.get_parent(owner) != Some(parent) {
                 assert!(dom.append_child(parent, owner));
             }
-            let sheets = collect_document_stylesheets(document, &mut dom, parse_author);
+            let sheets =
+                super::collect_document_stylesheets(document, &mut dom, None, parse_author);
             assert_eq!(sheets.len(), usize::from(parent == html));
-            let refs: Vec<_> = sheets.iter().map(Arc::as_ref).collect();
-            elidex_style::resolve_styles(&mut dom, &refs, Size::new(800., 600.));
-            for node in [first, second, light] {
-                let style = dom.world().get::<&ComputedStyle>(node).unwrap();
-                assert_eq!(
-                    style.background_color == CssColor::RED,
-                    node == target,
-                    "owner under {parent:?}, subject {node:?}"
-                );
+            for width in [600., 599., 800.] {
+                use elidex_css::media::{MediaEnvironment, Medium};
+                let size = Size::new(width, 600.);
+                let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                let refs = elidex_style::sheets::applicable(&sheets, &media);
+                elidex_style::resolve_styles(&mut dom, &refs, size);
+                for node in [first, second, light] {
+                    let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+                    assert_eq!(
+                        style.background_color == CssColor::RED,
+                        node == target && width >= 600.,
+                        "owner under {parent:?}, subject {node:?}, width {width}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_loaded_sheet_requires_the_exact_html_link_name() {
+        let (mut dom, root) = dom_with_root();
+        let uppercase = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        assert!(dom.append_child(root, uppercase));
+        dom.world_mut()
+            .insert_one(
+                uppercase,
+                LinkStylesheet {
+                    origin_clean: true,
+                    source: "ignored{}".into(),
+                    href: String::new(),
+                    version: 1,
+                },
+            )
+            .unwrap();
+        append_loaded_link(&mut dom, root, "included{}");
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].rules()[0].selector_text, "included");
     }
 
     /// Read again and again, a tree is walked once for each of its versions. The list follows
@@ -222,13 +408,13 @@ mod tests {
             assert!(dom.append_child(html, node));
         }
         let first = append_style(&mut dom, html, "a{}");
-        let link = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        let link = dom.create_element_ownerless_fixture("link", Attributes::default());
         assert!(dom.append_child(html, link));
         let read = |dom: &mut EcsDom, visits: usize| {
             super::VISITS.set(0);
             let mut names = Vec::new();
             for _ in 0..100 {
-                names = collect_document_stylesheets(root, dom, parse_author)
+                names = parsed_sheets(root, dom, parse_author)
                     .iter()
                     .map(|sheet| sheet.rules()[0].selector_text.clone())
                     .collect();
@@ -238,6 +424,8 @@ mod tests {
         };
         // `html`, the paragraphs, `style` with its text, and the link.
         assert_eq!(read(&mut dom, 504), ["a"]);
+        dom.set_attribute(link, "media", "print");
+        assert_eq!(read(&mut dom, 504), ["a"]);
         let sheet = LinkStylesheet {
             origin_clean: true,
             source: "b{}".into(),
@@ -246,6 +434,9 @@ mod tests {
         };
         dom.world_mut().insert_one(link, sheet).unwrap();
         assert_eq!(read(&mut dom, 0), ["a", "b"]);
+        let sheets = super::collect_document_stylesheets(root, &mut dom, None, parse_author);
+        let screen = elidex_css::media::MediaEnvironment::default();
+        assert_eq!(elidex_style::sheets::applicable(&sheets, &screen).len(), 1);
         assert!(dom.append_child(html, first));
         assert_eq!(read(&mut dom, 504), ["b", "a"]);
         append_style(&mut dom, html, "c{}");
@@ -266,10 +457,7 @@ mod tests {
             top = node;
         }
         assert!(dom.append_child(root, top));
-        assert_eq!(
-            collect_document_stylesheets(root, &mut dom, parse_author).len(),
-            1
-        );
+        assert_eq!(parsed_sheets(root, &mut dom, parse_author).len(), 1);
     }
 
     fn set_selector(
@@ -297,12 +485,12 @@ mod tests {
             .parsed
             .rules()[0]
             .rule_id;
-        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        let first = parsed_sheets(root, &mut dom, parse_author);
         dom.world_mut()
             .get::<&mut LinkStylesheet>(owner)
             .unwrap()
             .source = "a{}".into();
-        let next = collect_document_stylesheets(root, &mut dom, parse_author);
+        let next = parsed_sheets(root, &mut dom, parse_author);
         assert!(!Arc::ptr_eq(&first[0], &next[0]));
         set_selector(owner, old, ".stale", &mut session, &mut dom);
         assert_eq!(sheet_version(owner, &dom), 1);
@@ -339,7 +527,7 @@ mod tests {
                         .color
                 })
             };
-            let before = collect_document_stylesheets(root, &mut dom, parse_author);
+            let before = parsed_sheets(root, &mut dom, parse_author);
             let [red, other] = colors(&mut dom, &before[0]);
             assert_ne!(red, other);
             let key = sheet_version(owner, &dom);
@@ -349,7 +537,7 @@ mod tests {
                 assert_eq!(sheet_version(owner, &dom), key);
                 assert_eq!(dom.inclusive_descendants_version(root), version);
             }
-            let same = collect_document_stylesheets(root, &mut dom, parse_author);
+            let same = parsed_sheets(root, &mut dom, parse_author);
             assert!(Arc::ptr_eq(&before[0], &same[0]));
             set_selector(owner, id, "span", &mut session, &mut dom);
             assert!(sheet_version(owner, &dom) > key);
@@ -361,7 +549,7 @@ mod tests {
                     .rule_id,
                 id
             );
-            let after = collect_document_stylesheets(root, &mut dom, parse_author);
+            let after = parsed_sheets(root, &mut dom, parse_author);
             assert!(!Arc::ptr_eq(&before[0], &after[0]));
             assert_eq!(colors(&mut dom, &after[0]), [other, red]);
         }
@@ -389,7 +577,7 @@ mod tests {
         });
         let count = Cell::new(0);
         let collect = |dom: &mut EcsDom| {
-            collect_document_stylesheets(root, dom, |_| {
+            parsed_sheets(root, dom, |_| {
                 count.set(count.get() + 1);
                 Arc::clone(&parse)
             })
@@ -453,7 +641,7 @@ mod tests {
         let style = append_style(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(sheets[0].rules().len(), 1);
 
@@ -463,7 +651,7 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
             sheets[0].rules().len(),
@@ -478,7 +666,7 @@ mod tests {
         let link = append_loaded_link(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(sheets[0].rules().len(), 1);
 
@@ -488,7 +676,7 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
             sheets[0].rules().len(),
@@ -508,7 +696,7 @@ mod tests {
         let s2 = append_loaded_link(&mut dom, root, "p { color: blue }");
 
         let root_before = dom.inclusive_descendants_version(root);
-        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        let first = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(first.len(), 2);
         assert_eq!(
             dom.inclusive_descendants_version(root),
@@ -517,7 +705,7 @@ mod tests {
         );
 
         sentinel_swap_cached(&mut dom, &[s1, s2]);
-        let idle = collect_document_stylesheets(root, &mut dom, parse_author);
+        let idle = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(idle.len(), 2);
         assert!(
             idle.iter().all(|s| s.rules().is_empty()),
@@ -542,7 +730,7 @@ mod tests {
         let changed = append_style(&mut dom, root, "div { color: red }");
         let untouched = append_style(&mut dom, root, "p { color: blue }");
 
-        let _ = collect_document_stylesheets(root, &mut dom, parse_author);
+        let _ = parsed_sheets(root, &mut dom, parse_author);
         // Sentinel-swap both caches so a re-parse is observable per owner.
         sentinel_swap_cached(&mut dom, &[changed, untouched]);
 
@@ -552,7 +740,7 @@ mod tests {
         let text = dom.create_text_ownerless_fixture("div { color: green } span { color: red }");
         assert!(dom.append_child(changed, text));
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 2);
         assert!(
             !sheets[0].rules().is_empty(),
@@ -574,13 +762,10 @@ mod tests {
         let removed = append_style(&mut dom, root, "div { color: red }");
         let _kept = append_style(&mut dom, root, "p { color: blue } em { color: blue }");
 
-        assert_eq!(
-            collect_document_stylesheets(root, &mut dom, parse_author).len(),
-            2
-        );
+        assert_eq!(parsed_sheets(root, &mut dom, parse_author).len(), 2);
 
         assert!(dom.remove_child(root, removed));
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1, "the detached owner drops out");
         // The survivor is `_kept`'s two-rule sheet, not the removed one-rule one.
         assert_eq!(sheets[0].rules().len(), 2);
@@ -601,7 +786,7 @@ mod tests {
         let link = append_loaded_link(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let _ = collect_document_stylesheets(root, &mut dom, parse_author);
+        let _ = parsed_sheets(root, &mut dom, parse_author);
         let key_before = sheet_version(link, &dom);
         let root_before = dom.inclusive_descendants_version(root);
 
@@ -667,15 +852,33 @@ mod tests {
                 &mut dom,
             )
             .unwrap();
-        let after_writer = dom.slot_reader_work_fixture();
-        let fresh = dom.slot_projection_work_fixture()[0];
+        assert_eq!(dom.slot_reader_work_fixture(), before);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(
             dom.checked_composed_children(other_slot),
             (vec![peer], Ok(()))
         );
+        assert_eq!(dom.slot_reader_work_fixture(), before);
+        // A one-off shared read cannot install the changed host's projection.
+        let [installs, temporary] = before;
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
-        assert_eq!(dom.slot_reader_work_fixture(), after_writer);
-        assert_eq!(dom.slot_projection_work_fixture()[0], fresh);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs, temporary + 1]);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds + 1);
+
+        // Repeated shared readers prepare once, as in the style pass.
+        dom.prepare_slot_projections();
+        for _ in 0..2 {
+            assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
+            assert_eq!(
+                dom.checked_composed_children(other_slot),
+                (vec![peer], Ok(()))
+            );
+            assert_eq!(
+                dom.slot_reader_work_fixture(),
+                [installs + 1, temporary + 1]
+            );
+            assert_eq!(dom.slot_projection_work_fixture()[0], builds + 2);
+        }
         dom.rev_version(host);
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
     }

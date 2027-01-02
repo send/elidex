@@ -17,7 +17,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     LOADING_MISSING_DEFAULT, LOADING_VALUES,
 };
 use elidex_dom_api::element::numeric_reflect::parse_unsigned_long;
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
@@ -163,19 +163,7 @@ fn require_image_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLImageElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "img") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLImageElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLImageElement", method, "img")
 }
 
 // ---------------------------------------------------------------------------

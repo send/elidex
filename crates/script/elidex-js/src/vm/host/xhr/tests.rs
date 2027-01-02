@@ -330,6 +330,22 @@ fn response_pool_exhaustion_distinguishes_empty() {
 }
 
 #[test]
+fn a_response_string_without_room_is_a_range_error() {
+    let mut vm = Vm::new();
+    vm.inner.strings.simulate_full_pool();
+    let intern = super::super::request_response::intern_response_string;
+    let error = intern(&mut vm.inner, &[1234, 2345, 3456], "capacity").unwrap_err();
+    assert!(
+        matches!(error.kind, crate::vm::value::VmErrorKind::RangeError),
+        "{error:?}"
+    );
+    assert_eq!(&*error.message, "capacity");
+    let known = vm.inner.well_known.length;
+    let units = vm.inner.strings.get(known).to_vec();
+    assert_eq!(intern(&mut vm.inner, &units, "capacity").unwrap(), known);
+}
+
+#[test]
 fn xhr_json_getter_rejects_exhausted_keys_and_values() {
     for body in [r#""unseen-content-91234""#, r#"{"unseen-key-91234":42}"#] {
         let (mut vm, route) = started("GET");
@@ -340,47 +356,6 @@ fn xhr_json_getter_rejects_exhausted_keys_and_values() {
         vm.inner.strings.intern(body);
         vm.inner.strings.simulate_full_pool();
         check(&mut vm, "x.response===null && x.response===null");
-    }
-}
-
-#[test]
-fn replacement_during_loading_supersedes_close_and_done_once() {
-    let (mut vm, route) = started("GET");
-    vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
-    vm.inner.xhr.epoch = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
-    assert!(vm.inner.run_next_task());
-    assert_eq!(
-        vm.inner.xhr.rows[&route.target].machine.state(),
-        super::State::Loading
-    );
-    for _ in 0..2 {
-        vm.install_network_handle(std::rc::Rc::new(
-            elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-        ));
-    }
-    vm.inner.settle_tasks_and_reactions();
-    check(
-        &mut vm,
-        "events.join() === 'error' && x.readyState === 4 && x.responseText === ''",
-    );
-    assert!(vm.inner.xhr.routes_empty());
-}
-
-#[test]
-fn replacement_error_cannot_follow_a_reopen_or_document_retirement() {
-    for reopen in [true, false] {
-        let (mut vm, _) = started("GET");
-        vm.install_network_handle(std::rc::Rc::new(
-            elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-        ));
-        if reopen {
-            vm.eval("x.open('GET','/next'); x.send()").unwrap();
-        } else {
-            vm.inner.take_and_cancel_pending_fetches();
-        }
-        vm.inner.settle_tasks_and_reactions();
-        check(&mut vm, "events.length === 0 && x.readyState === 1");
-        assert_eq!(vm.inner.pending_fetches.len(), usize::from(reopen));
     }
 }
 
@@ -418,7 +393,9 @@ fn upload_reaches_the_live_send_before_the_response() {
         vm.inner.navigation.current_url = url.clone();
         vm.install_network_handle(std::rc::Rc::new(broker.create_renderer_handle()));
         vm.eval(&format!(
-            "var x = new XMLHttpRequest(); x.open('POST','{url}'); x.timeout=10000; x.send('abc');"
+            "var x = new XMLHttpRequest(), log=[]; x.open('POST','{url}'); x.timeout=10000;
+             x.upload.onload=e=>log.push([e.loaded,e.total,e.lengthComputable].join());
+             x.upload.onloadend=()=>log.push('end'); x.send('abc');"
         ))
         .unwrap();
         let (&id, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
@@ -453,11 +430,9 @@ fn upload_reaches_the_live_send_before_the_response() {
         assert_eq!(&buf, b"abc");
         loop {
             vm.inner.tick_network();
-            if let Some(p) = vm.inner.xhr.rows[&route.target].routes[&route.send].upload {
-                if p.complete {
-                    assert_eq!(p.sent, 3);
-                    break;
-                }
+            if vm.eval("log.length===2").unwrap() == JsValue::Boolean(true) {
+                check(&mut vm, "log.join()==='3,3,true,end'");
+                break;
             }
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
@@ -479,3 +454,5 @@ fn upload_reaches_the_live_send_before_the_response() {
     }
     broker.shutdown();
 }
+
+mod upload;

@@ -249,11 +249,15 @@ fn native_event_source_constructor(
     })?;
     let url_sid = super::super::coerce::to_string(ctx.vm, url_arg)?;
     let url_str = ctx.vm.strings.get_utf8(url_sid);
-    let url = ctx.vm.api_base_url().join(&url_str).map_err(|e| {
-        VmError::syntax_error(format!(
-            "Failed to construct 'EventSource': The URL '{url_str}' is invalid: {e}"
-        ))
-    })?;
+    let url = ctx
+        .vm
+        .encoding_parse_url(&url_str)
+        .map_err(|e| {
+            VmError::syntax_error(format!(
+                "Failed to construct 'EventSource': The URL '{url_str}' is invalid: {e}"
+            ))
+        })?
+        .into_url();
 
     // Step 2: `init.withCredentials` dict member read.
     let with_credentials = parse_event_source_init(ctx, args.get(1).copied())?;
@@ -282,12 +286,17 @@ fn native_event_source_constructor(
     // the reverse map when `dispatch_realtime_event` routes the
     // event).
     let conn_id = {
-        let conn_id = ctx.vm.submission_client().alloc_sse_conn_id();
-        let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
-            VmError::type_error(
+        if ctx.vm.host_data.is_none() {
+            return Err(VmError::type_error(
                 "Failed to construct 'EventSource': VM is not bound to a HostData session",
-            )
-        })?;
+            ));
+        }
+        let conn_id = ctx.vm.submission_client().alloc_sse_conn_id();
+        let hd = ctx
+            .vm
+            .host_data
+            .as_deref_mut()
+            .expect("checked before allocation");
         hd.event_source_states.insert(
             inst_id,
             EventSourceState {

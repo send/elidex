@@ -158,7 +158,10 @@ mod tests {
     fn a_link_in_an_svg_is_no_style_sheet() {
         let html =
             "<svg><link rel=stylesheet href=a.css></link></svg><link rel=stylesheet href=b.css>";
-        let result = elidex_html_parser::parse_progressive_str(html);
+        let result = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            html,
+        );
         let sources = extract_style_sources(&result.dom, result.document);
         let found: Vec<_> = sources.iter().map(|source| source.href.as_str()).collect();
         assert_eq!(found, ["b.css"]);

@@ -34,6 +34,9 @@ fn converged_bidi_reorders_runs() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -42,11 +45,13 @@ fn converged_bidi_reorders_runs() {
                     entity: div,
                     text: "אא".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "ב".to_string(),
                     inline_start: 20.0,
+                    baseline: run_ascent(),
                 },
             ],
         }],
@@ -93,6 +98,9 @@ fn converged_ltr_identity_no_reorder() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -101,11 +109,13 @@ fn converged_ltr_identity_no_reorder() {
                     entity: div,
                     text: "A".to_string(),
                     inline_start: 5.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "B".to_string(),
                     inline_start: 300.0,
+                    baseline: run_ascent(),
                 },
             ],
         }],
@@ -153,6 +163,9 @@ fn converged_bidi_multi_line() {
         0,
         vec![
             InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -161,15 +174,20 @@ fn converged_bidi_multi_line() {
                         entity: div,
                         text: "אא".to_string(),
                         inline_start: 0.0,
+                        baseline: run_ascent(),
                     },
                     InlineFlowRun::Text {
                         entity: div,
                         text: "ב".to_string(),
                         inline_start: 20.0,
+                        baseline: run_ascent(),
                     },
                 ],
             },
             InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -178,11 +196,13 @@ fn converged_bidi_multi_line() {
                         entity: div,
                         text: "גגג".to_string(),
                         inline_start: 0.0,
+                        baseline: run_ascent(),
                     },
                     InlineFlowRun::Text {
                         entity: div,
                         text: "ד".to_string(),
                         inline_start: 30.0,
+                        baseline: run_ascent(),
                     },
                 ],
             },
@@ -232,6 +252,9 @@ fn converged_bidi_vertical() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -240,11 +263,13 @@ fn converged_bidi_vertical() {
                     entity: div,
                     text: "אא".to_string(),
                     inline_start: 0.0,
+                    baseline: 20.0 / 2.0,
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "ב".to_string(),
                     inline_start: 40.0,
+                    baseline: 20.0 / 2.0,
                 },
             ],
         }],
@@ -313,6 +338,9 @@ fn converged_bidi_line_with_atomic() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -321,11 +349,13 @@ fn converged_bidi_line_with_atomic() {
                     entity: div,
                     text: "אא".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "ב".to_string(),
                     inline_start: 20.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::AtomicBox {
                     entity: ib,
@@ -408,6 +438,9 @@ fn trailing_run_x_with_middle(middle_hidden: bool) -> Option<f32> {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -416,16 +449,19 @@ fn trailing_run_x_with_middle(middle_hidden: bool) -> Option<f32> {
                     entity: div,
                     text: "א".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: mid,
                     text: "מ".to_string(),
                     inline_start: 20.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "ג".to_string(),
                     inline_start: 40.0,
+                    baseline: run_ascent(),
                 },
             ],
         }],
@@ -491,6 +527,9 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -499,11 +538,13 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
                     entity: div,
                     text: "!".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: div,
                     text: "..".to_string(),
                     inline_start: 20.0,
+                    baseline: run_ascent(),
                 },
             ],
         }],
@@ -517,4 +558,86 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
         vec![2, 1],
         "RTL-base neutral-only runs reorder: logical [\"!\"(1),\"..\"(2)] → visual [\"..\"(2),\"!\"(1)]"
     );
+}
+
+#[test]
+fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
+    use elidex_ecs::{InlineBoxStart, Placement};
+    use elidex_plugin::{ComputedStyle, CssColor, Display, InlineClientRects, LayoutBox};
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+        LayoutBox {
+            content: Rect::new(0., 0., 100., 60.),
+            ..Default::default()
+        },
+    );
+    let mark = dom.create_element_ownerless_fixture("mark", Attributes::default());
+    assert!(dom.append_child(parent, mark));
+    dom.world_mut()
+        .insert_one(
+            mark,
+            ComputedStyle {
+                display: Display::Inline,
+                background_color: CssColor::RED,
+                font_family: test_font_family_strings(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let text = dom.create_text_ownerless_fixture("אאבAB");
+    assert!(dom.append_child(mark, text));
+    let placed = Placement::Definitive;
+    let rects = [Rect::new(0., 0., 40., 20.), Rect::new(0., 30., 40., 20.)];
+    dom.put_output(
+        mark,
+        LayoutBox {
+            content: Rect::new(0., 0., 40., 50.),
+            ..Default::default()
+        },
+        placed,
+    );
+    dom.put_output(mark, InlineClientRects(rects.to_vec()), placed);
+    let lines = [["אא", "ב"], ["A", "B"]]
+        .into_iter()
+        .enumerate()
+        .map(|(fragment, words)| InlineFlowLine {
+            inline_end: 40.,
+            inline_origin: 0.,
+            boxes: vec![InlineBoxStart {
+                next: None,
+                geometry_only: false,
+                element: mark,
+                rect: Rect::new(0., 0., 40., 20.),
+                before_run: 0,
+                fragment,
+            }]
+            .into(),
+            block_start: rects[fragment].origin.y,
+            block_size: 20.,
+            justify_word_spacing: 0.,
+            runs: words
+                .into_iter()
+                .zip([0., 20.])
+                .map(|(text, inline_start)| InlineFlowRun::Text {
+                    entity: mark,
+                    text: text.into(),
+                    inline_start,
+                    baseline: run_ascent(),
+                })
+                .collect(),
+        })
+        .collect();
+    dom.put_output(mark, InlineFlow::single(0, lines), placed);
+    let dl = build_display_list(&dom, &elidex_text::FontDatabase::new());
+    let boxes: Vec<_> =
+        dl.0.iter()
+            .filter_map(|item| match item {
+                DisplayItem::SolidRect { rect, color } if *color == CssColor::RED => Some(*rect),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(boxes, [rects[1]]);
 }

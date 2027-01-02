@@ -15,9 +15,7 @@ elidex-plugin.workspace = true
 elidex-ecs.workspace = true
 elidex-form-core.workspace = true
 elidex-dom-api.workspace = true
-# `apply_set_inner_html` / `SetInnerHtmlOptions` for `parse_into_inert_document`
-# (HTML §8.5.1 inert-document build). A clean downward dep: script-session does
-# not reach back to elidex-form, so no cycle (form → dom-api → script-session).
+elidex-html-parser.workspace = true
 elidex-script-session.workspace = true
 elidex-script-element.workspace = true
 url.workspace = true

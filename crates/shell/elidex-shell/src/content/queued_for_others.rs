@@ -1,6 +1,6 @@
 //! What the page asks of others: the browser, the disk and named frames.
 
-use elidex_script_session::HostDriver;
+use elidex_script_session::take_window_opens;
 
 use super::ContentState;
 use crate::ipc::ContentToBrowser;
@@ -25,7 +25,7 @@ impl ContentState {
         // The same ordered routing as in the drains, for the opens that script made. A
         // frame that a named open navigated has a new document, which was never listed and
         // so needs an update.
-        let window_opens = self.pipeline.runtime.take_pending_window_opens();
+        let window_opens = take_window_opens(&mut self.pipeline.dom, self.pipeline.document);
         super::navigation::route_window_opens(self, window_opens);
     }
 }

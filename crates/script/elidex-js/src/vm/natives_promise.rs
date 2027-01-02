@@ -534,7 +534,7 @@ pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) 
         .extend(promises.iter().map(|&id| JsValue::Object(id)));
     let vm = &mut *frame;
     for &id in promises {
-        let Some(obj) = vm.objects.get(id.0 as usize).and_then(|o| o.as_ref()) else {
+        let Some(obj) = vm.find_live_object(id) else {
             continue;
         };
         let ObjectKind::Promise(state) = &obj.kind else {
@@ -548,7 +548,7 @@ pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) 
         // Try host-side dispatch first; only fall back to stderr if
         // no listener prevented the default.
         #[cfg(feature = "engine")]
-        let suppressed = vm.fire_rejection_event(id, true);
+        let suppressed = vm.fire_rejection_event(id, true).is_canceled();
         #[cfg(not(feature = "engine"))]
         let suppressed = false;
         if !suppressed {

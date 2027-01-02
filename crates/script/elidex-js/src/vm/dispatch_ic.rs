@@ -3,10 +3,11 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
-use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
 use super::global_env::{DeclarativeBinding, GlobalReference};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::inner::live_place;
+use super::property_lookup::FoundProperty;
 use super::value::{
     FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
@@ -30,6 +31,10 @@ impl VmInner {
             if self.get_object(obj_id).kind.has_virtual_names() {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
+            }
+            #[cfg(test)]
+            {
+                self.ic_get_prop_cache_paths += 1;
             }
             // The layout does not cover an array's own length and elements, and
             // a plain object with the same layout can have filled the cache.
@@ -62,7 +67,8 @@ impl VmInner {
     }
 
     /// GetGlobal with IC: a read of the declarative record, or of the global
-    /// object, which has no virtual names and is not an array.
+    /// object, which has no virtual own names and is not an array. A name that
+    /// an object on its prototype chain has outside its storage is not cached.
     pub(super) fn ic_get_global(
         &mut self,
         func_id: FuncId,
@@ -101,7 +107,7 @@ impl VmInner {
             return Ok(());
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, _) = self.resolve_global_binding(name_id);
+        let (reference, _) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
         }
@@ -125,11 +131,11 @@ impl VmInner {
             return Ok(GlobalReference::Object);
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, found) = self.resolve_global_binding(name_id);
+        let (reference, place) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
-        } else if let Some(found) = found {
-            self.fill_get_prop_ic(global, &found, func_id, ic_idx);
+        } else if let Some(place) = place {
+            self.fill_get_prop_ic(global, &place, func_id, ic_idx);
         }
         Ok(reference)
     }
@@ -198,11 +204,8 @@ impl VmInner {
         let step = |old: f64| if increment { old + 1.0 } else { old - 1.0 };
         let result = |old, new| Ok(JsValue::Number(if prefix { new } else { old }));
         if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
-            if let Ok(JsValue::Number(old)) = binding.get_value() {
-                let new = step(old);
-                if binding.set_mutable(JsValue::Number(new)).is_ok() {
-                    return result(old, new);
-                }
+            if let Some((old, new)) = binding.step_number(increment) {
+                return result(old, new);
             }
         } else if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
             if let JsValue::Number(old) = *stored {
@@ -292,7 +295,7 @@ impl VmInner {
     /// The cache and the storage its position is in, if every guard holds. The
     /// guards say where the property is, not what it is now.
     #[inline]
-    fn ic_guard(
+    pub(super) fn ic_guard(
         &self,
         func_id: FuncId,
         ic_idx: usize,
@@ -302,7 +305,7 @@ impl VmInner {
             .ic_slots
             .get(ic_idx)?
             .as_ref()?;
-        let obj = self.objects[obj_id.0 as usize].as_ref()?;
+        let obj = self.live_object(obj_id)?;
         if !obj.storage.has_layout(ic.receiver_layout) {
             return None;
         }
@@ -315,7 +318,7 @@ impl VmInner {
                 if obj.prototype != Some(proto_id) {
                     return None;
                 }
-                let proto = &self.objects[proto_id.0 as usize].as_ref()?.storage;
+                let proto = &self.live_object(proto_id)?.storage;
                 if !proto.has_layout(proto_layout) {
                     return None;
                 }
@@ -426,12 +429,14 @@ impl VmInner {
         let JsValue::Object(id) = self.peek()? else {
             return Err(VmError::internal("expected packed arguments"));
         };
-        let Some(elements) = self
-            .objects
-            .get(id.0 as usize)
-            .and_then(Option::as_ref)
-            .and_then(|object| object.kind.packed_arguments())
-        else {
+        let object = live_place(
+            self.objects.get(id.0 as usize).and_then(Option::as_ref),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            id,
+        );
+        let Some(elements) = object.and_then(|object| object.kind.packed_arguments()) else {
             return Err(VmError::internal("expected argument array"));
         };
         let count = super::ops::checked_arg_count(0, elements.len())?;

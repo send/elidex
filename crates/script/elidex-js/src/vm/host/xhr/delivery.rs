@@ -25,28 +25,85 @@ pub(crate) enum Task {
     Chunk(Route, bytes::Bytes),
     Close(Route),
     BodyError(Route),
-    HandleReplaced(Route),
 }
 
 impl VmInner {
-    // XHR §3.5.6 steps 11.7–8. Keep the last delivered position with its send.
+    // XHR §3.5.6 steps 11.7–8. An update may contain both the final
+    // increment and the end of transmission. Each can dispatch script.
     pub(in crate::vm::host) fn receive_upload(
         &mut self,
         route: Route,
         key: elidex_net::broker::FetchId,
         progress: elidex_net::broker::UploadProgress,
     ) {
-        if !self.owns_xhr(route) {
+        use elidex_api_xhr::{UploadInput, UploadNext};
+        let Some(handle) = self.realtime_handle() else {
+            return;
+        };
+        let same_route = |vm: &Self| {
+            vm.owns_xhr(route) && vm.xhr.rows[&route.target].routes[&route.send].key == key
+        };
+        let retirement = handle.retirement();
+        let can_progress = |vm: &Self| {
+            same_route(vm)
+                && !vm.worker_closing.is_set()
+                && !vm.window_is_unbound()
+                && !retirement.retired()
+        };
+        let mut input = UploadInput {
+            sent: progress.sent as u64,
+            complete: progress.complete,
+            now: self.xhr.now(),
+        };
+        let id = route.target;
+        if !can_progress(self) {
             return;
         }
-        if let Some(transfer) = self
-            .xhr
-            .get(route.target)
-            .routes
-            .get_mut(&route.send)
-            .filter(|t| t.key == Some(key))
-        {
-            transfer.upload = Some(progress);
+        loop {
+            let Some(step) = self.xhr.get(id).machine.begin_upload(route.send, input) else {
+                return;
+            };
+            let _ = self.drive_xhr(id, step, None);
+            if input.complete && can_progress(self) {
+                let end = self.xhr.get(id).machine.end_upload(route.send);
+                let _ = self.drive_xhr(id, end, None);
+            }
+            if !self.owns_xhr(route) {
+                return;
+            }
+            // A nested visit can have removed the pending fetch already.
+            // Drain its reply even if the final upload event was suppressed.
+            let accept_progress = can_progress(self);
+            match self
+                .xhr
+                .get(id)
+                .machine
+                .finish_upload_input(route.send, accept_progress)
+            {
+                UploadNext::Progress(next) => input = next,
+                UploadNext::Response => {
+                    let reply = self
+                        .xhr
+                        .get(id)
+                        .routes
+                        .get_mut(&route.send)
+                        .expect("live transfer")
+                        .reply
+                        .take();
+                    if same_route(self) {
+                        if retirement.retired()
+                            || self.worker_closing.is_set()
+                            || self.window_is_unbound()
+                        {
+                            self.discard_xhr_route(route);
+                        } else {
+                            self.receive_xhr(route, reply.map(|r| *r));
+                        }
+                    }
+                    return;
+                }
+                UploadNext::Idle => return,
+            }
         }
     }
 
@@ -108,7 +165,7 @@ impl VmInner {
     }
     fn stop_xhr(&mut self, id: ObjectId, send: u64) {
         self.cancel_xhr_timer(id, Some(send));
-        if let Some(Transfer { key: Some(key), .. }) = self.xhr.get(id).routes.remove(&send) {
+        if let Some(Transfer { key, .. }) = self.xhr.get(id).routes.remove(&send) {
             if self.pending_fetches.remove(&key).is_some() {
                 self.pending_fetch_cors.remove(&key);
                 if let Some(client) = self.realtime_handle() {
@@ -124,34 +181,13 @@ impl VmInner {
         }
         self.xhr.rows.remove(&id);
     }
-    // Handle installation may be unbound. Invalidate queued reader work now
-    // and deliver XHR §3.5.6 request error steps in a normal VM task. Keep
-    // the route until then so open(), abort() or teardown can supersede it.
-    pub(in crate::vm::host) fn retire_xhr_transfers(&mut self, notify: bool) {
+    pub(in crate::vm::host) fn retire_xhr_transfers(&mut self) {
         let mut scheduled = !self.xhr.cancelled.is_empty();
-        let mut failures = Vec::new();
-        for (&target, row) in &mut self.xhr.rows {
-            let active = row.machine.active_controller();
-            row.routes.retain(|&send, transfer| {
-                scheduled |= transfer.order.take().is_some();
-                if notify && active == Some(send) {
-                    if transfer.key.take().is_some() {
-                        row.machine.fetch_done(send);
-                        failures.push(Route {
-                            target,
-                            serial: row.serial,
-                            send,
-                            head: false,
-                        });
-                    }
-                    return true;
-                }
+        for row in self.xhr.rows.values_mut() {
+            for (send, transfer) in row.routes.drain() {
+                scheduled |= transfer.order.is_some();
                 row.machine.release(send);
-                false
-            });
-        }
-        for route in failures {
-            self.queue_task(PendingTask::Xhr(Task::HandleReplaced(route)));
+            }
         }
         if scheduled {
             self.timer_queue
@@ -180,7 +216,8 @@ impl VmInner {
             send,
             head: request.method == "HEAD",
         };
-        let observe_upload = request.body.is_some();
+        // Fetch §4.7, transmit step 1: even a null body has an end notification.
+        let observe_upload = true;
         let net = elidex_net::Request {
             method: request.method,
             url: request.url,
@@ -194,7 +231,7 @@ impl VmInner {
             origin: None,
             mode: RequestMode::Cors,
             redirect: RedirectMode::Follow,
-            use_cors_preflight: false,
+            use_cors_preflight: request.use_cors_preflight,
             cache: elidex_net::RequestCache::Default,
             credentials: if request.with_credentials {
                 CredentialsMode::Include
@@ -215,8 +252,8 @@ impl VmInner {
         self.xhr.get(id).routes.insert(
             send,
             Transfer {
-                upload: None,
-                key: Some(key),
+                reply: None,
+                key,
                 order: None,
                 reading: false,
                 done: false,
@@ -239,6 +276,15 @@ impl VmInner {
             return;
         }
         let id = route.target;
+        let row = self.xhr.get(id);
+        if row.machine.defer_response(route.send) {
+            // Do not schedule Done until the reply actually enters the machine.
+            row.routes
+                .get_mut(&route.send)
+                .expect("live transfer")
+                .reply = reply.map(Box::new);
+            return;
+        }
         let mut body = None;
         let response = reply.and_then(|r| {
             let url = url::Url::parse(r.url.as_deref()?).ok()?;
@@ -277,22 +323,18 @@ impl VmInner {
         let (Task::Done(route)
         | Task::Chunk(route, _)
         | Task::Close(route)
-        | Task::BodyError(route)
-        | Task::HandleReplaced(route)) = task;
+        | Task::BodyError(route)) = task;
         if !self.owns_xhr(route) {
             return;
         }
         let now = self.xhr.now();
         let row = self.xhr.get(route.target);
         let transfer = row.routes.get_mut(&route.send).expect("live transfer");
-        if transfer.key.is_none() != matches!(task, Task::HandleReplaced(_)) {
-            return;
-        }
         let m = &mut row.machine;
         if matches!(task, Task::Close(_) | Task::BodyError(_)) {
             transfer.reading = false;
         }
-        let release = transfer.key.is_none() || (transfer.done && !transfer.reading);
+        let release = transfer.done && !transfer.reading;
         let step = match task {
             Task::Done(_) => {
                 m.fetch_done(route.send);
@@ -307,7 +349,6 @@ impl VmInner {
             Task::Chunk(_, bytes) => m.chunk(route.send, bytes.to_vec(), now),
             Task::Close(_) => m.end_body(route.send),
             Task::BodyError(_) => m.body_error(route.send),
-            Task::HandleReplaced(_) => m.fail(route.send, false),
         };
         let _ = self.drive_xhr(route.target, step, None);
         if release {
@@ -331,12 +372,14 @@ impl VmInner {
         while let Some((action, next)) = step.take() {
             match action {
                 Action::Dispatch(event, p) => fire(&mut vm, id, event, p)?,
+                Action::DispatchUpload(event, p) => {
+                    let upload = super::upload_id(&vm, id);
+                    fire(&mut vm, upload, event, p)?;
+                }
                 Action::Start { id: send, request } => vm.start_xhr(id, send, request)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {
-                    if let Some(&Transfer { key: Some(key), .. }) =
-                        vm.xhr.rows[&id].routes.get(&send)
-                    {
+                    if let Some(&Transfer { key, .. }) = vm.xhr.rows[&id].routes.get(&send) {
                         if let Some(client) = vm.realtime_handle() {
                             let _ = client.cancel_fetch(key);
                         }
@@ -406,9 +449,9 @@ fn fire(vm: &mut VmInner, id: ObjectId, event: Event, p: Progress) -> Result<(),
     let sid = vm.strings.intern(name);
     let mut ctx = NativeContext::new_call(vm);
     if event == Event::ReadyStateChange {
-        dispatch_vm_simple_event(&mut ctx, id, sid, false, false)?;
+        let _ = dispatch_vm_simple_event(&mut ctx, id, sid, false, false)?;
     } else {
-        fire_vm_progress_event(
+        let _ = fire_vm_progress_event(
             &mut ctx,
             id,
             sid,

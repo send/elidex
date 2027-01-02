@@ -25,21 +25,23 @@ fn shell_click_reaches_the_window() {
 
 #[test]
 fn lifecycle_load_has_a_single_window_item() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.addEventListener('load', e=>document.body.setAttribute('data-path', e.composedPath().length));
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-path").as_deref(), Some("1"));
 }
 
 #[test]
 fn lifecycle_document_ready_reaches_the_window() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.addEventListener('DOMContentLoaded', e=>document.body.setAttribute('data-ready', e.target===document));
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-ready").as_deref(), Some("true"));
 }
 
@@ -57,7 +59,8 @@ fn bare_listeners_run_when_a_page_and_its_frame_load() {
         addEventListener('load', note);
         </script>";
     const LOADED: Option<&str> = Some("DOMContentLoaded,true,load,true");
-    let (p, _network) = build_main_document(&format!("<body>{SCRIPT}</body>"));
+    let (mut p, _network) = build_main_document(&format!("<body>{SCRIPT}</body>"));
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-log").as_deref(), LOADED);
 
     let (mut state, _browser) =
@@ -68,6 +71,8 @@ fn bare_listeners_run_when_a_page_and_its_frame_load() {
         .dom
         .set_attribute(frame, "srcdoc", format!("<body>{SCRIPT}</body>"));
     assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    let _ = state.pipeline.pump_host_turn();
+    super::iframe::run_frame_turns(&mut state);
     assert_eq!(
         probe_body_attr(&in_process_entry(&state).pipeline, "data-log").as_deref(),
         LOADED
@@ -142,9 +147,8 @@ fn focus_transition(kind: &str, from: &str, to: &str, mutation: &str) -> String 
             .unwrap()
     };
     let mut event = DispatchEvent::new_composed(kind, get(from));
-    event.payload = elidex_plugin::EventPayload::Focus(elidex_plugin::FocusEventInit {
-        related_target: Some(get(to).to_bits().get()),
-    });
+    event.payload = elidex_plugin::EventPayload::Focus;
+    event.related_target = Some(get(to));
     p.dispatch_event(&mut event);
     probe_body_attr(&p, "data-log").unwrap()
 }
@@ -182,7 +186,7 @@ fn moving_the_target_does_not_change_later_focus_listeners() {
 
 #[test]
 fn lifecycle_load_targets_the_document() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         const log=[];
         function record(name) {
@@ -196,6 +200,7 @@ fn lifecycle_load_targets_the_document() {
         window.addEventListener('load', record('capture'), true);
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(
         probe_body_attr(&p, "data-load").as_deref(),
         Some("capture true true true 2 1 true,bubble true true true 2 1 true")
@@ -204,13 +209,14 @@ fn lifecycle_load_targets_the_document() {
 
 #[test]
 fn lifecycle_load_handler_targets_the_document() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.onload=function (e) {
             document.body.setAttribute('data-on', [e.target===document, this===window].join(','));
         };
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-on").as_deref(), Some("true,true"));
 }
 
@@ -253,6 +259,8 @@ fn frame_load_targets_the_frame_document() {
         </script></body>",
     );
     assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    let _ = state.pipeline.pump_host_turn();
+    super::iframe::run_frame_turns(&mut state);
     assert_eq!(
         probe_body_attr(&in_process_entry(&state).pipeline, "data-load").as_deref(),
         Some("true")
@@ -274,6 +282,7 @@ fn retained_load_keeps_the_document_target_and_clears_the_window_path() {
         });
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(
         probe_body_attr(&p, "data-during").as_deref(),
         Some("true,true,true")
@@ -295,6 +304,7 @@ fn a_kept_load_event_dispatched_again_targets_the_window() {
         window.addEventListener('load', e=>{ globalThis.kept = e; });
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert!(p
         .eval_script(
             "const k = globalThis.kept;

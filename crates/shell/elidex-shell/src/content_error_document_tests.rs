@@ -69,7 +69,11 @@ pub(super) fn click(state: &mut ContentState, id: &str) {
         .border_box();
     let point = bounds.center();
     let hit = state.pipeline.hit_test(point);
-    assert_eq!(hit.map(|hit| hit.entity), Some(target), "{bounds:?}");
+    assert_eq!(
+        hit.map(|hit| hit.target.entity()),
+        Some(target),
+        "{bounds:?}"
+    );
     event_handlers::handle_click(
         state,
         &MouseClickEvent {

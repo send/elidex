@@ -73,8 +73,7 @@ impl EcsDom {
             let Some(kind) = kind else {
                 return false;
             };
-            let tags_match = self.with_tag_name(a, |ta| self.with_tag_name(b, |tb| ta == tb));
-            if !tags_match {
+            if kind == NodeKind::Element && !self.same_expanded_name(a, b) {
                 return false;
             }
             let payload_equal = match kind {

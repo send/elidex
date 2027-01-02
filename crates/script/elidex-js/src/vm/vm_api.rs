@@ -729,33 +729,29 @@ impl Vm {
     /// `NetworkHandle::mock_with_responses()` behind the
     /// `elidex-net/test-hooks` feature.
     ///
-    /// Replace a different handle only when every WebSocket and EventSource
-    /// is closed. Their command and event routes belong to the original handle.
-    /// Dropping the
-    /// `Vm` (or calling this with a fresh handle) releases the
-    /// previous `Rc`. A retired client loses its pending routes without
-    /// running reactions. In-flight fetches against a live
-    /// previous handle are rejected with `TypeError("Failed to
-    /// fetch: NetworkHandle replaced while request in flight")`
-    /// before the swap, since their broker-reply channel becomes
-    /// unreachable; without this the Promises would be
-    /// permanently un-settleable (R3.3).  Reactions attached via
-    /// `.then` / `.catch` fire on the next microtask drain (next
-    /// `eval` / `tick_network` call), not synchronously here.
+    /// Install before the first request. Reinstalling the same handle is a no-op.
     ///
-    /// Re-installing the *same* `Rc<NetworkHandle>` (pointer-equal
-    /// to the one already stored) is a no-op — pending fetches
-    /// are preserved because the broker-reply channel is the same
-    /// physical handle (R6.1).  This keeps benign re-install
-    /// patterns (e.g. an embedder cloning + re-installing through
-    /// a shared accessor) from spuriously cancelling in-flight
-    /// requests.
+    /// # Panics
+    ///
+    /// Panics if a different handle is already installed or if this VM
+    /// has already submitted a request without a handle.
     #[cfg(feature = "engine")]
     pub fn install_network_handle(
         &mut self,
         handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     ) {
-        self.inner.install_network_handle(handle);
+        if let Some(current) = &self.inner.network_handle {
+            assert!(
+                std::rc::Rc::ptr_eq(current, &handle),
+                "a VM can install only one network handle"
+            );
+            return;
+        }
+        assert!(
+            self.inner.standalone_client.is_none(),
+            "install the network handle before the first request"
+        );
+        self.inner.network_handle = Some(handle);
     }
 
     /// Install the per-origin IndexedDB backend (slot `#11-indexed-db-vm`).
@@ -849,40 +845,5 @@ impl Vm {
 impl Default for Vm {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(feature = "engine")]
-impl super::VmInner {
-    pub(super) fn install_network_handle(
-        &mut self,
-        handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
-    ) {
-        if let Some(ref current) = self.network_handle {
-            if std::rc::Rc::ptr_eq(current, &handle) {
-                return;
-            }
-            debug_assert!(
-                self.host_data.as_deref().is_none_or(|host| {
-                    host.websocket_states
-                        .values()
-                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
-                        && host
-                            .event_source_states
-                            .values()
-                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
-                }),
-                "close WebSockets and EventSources before replacing the network handle"
-            );
-        }
-        self.replace_fetch_client(&handle);
-        // Retain closed wrapper state for getters. Only the installed client
-        // owns routes, including when it takes over from standalone mode.
-        if let Some(host) = self.host_data.as_deref_mut() {
-            host.ws_conn_to_object.clear();
-            host.sse_conn_to_object.clear();
-        }
-        self.standalone_client = None;
-        self.network_handle = Some(handle);
     }
 }

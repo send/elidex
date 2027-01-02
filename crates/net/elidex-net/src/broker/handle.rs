@@ -240,6 +240,10 @@ impl NetworkHandle {
     /// `fetch_blocking()` will return an error; WS/SSE opens are silently dropped.
     #[must_use]
     pub fn disconnected() -> Self {
+        Self::disconnected_in(Scope::unavailable(true))
+    }
+
+    fn disconnected_in(scope: Scope) -> Self {
         // Create a channel pair and immediately drop the receiver,
         // making all sends on request_tx fail silently.
         let request_tx = RequestSender::disconnected();
@@ -250,7 +254,7 @@ impl NetworkHandle {
             client_id: 0,
             next_ws: std::cell::Cell::default(),
             next_sse: std::cell::Cell::default(),
-            scope: Scope::unavailable(true),
+            scope,
             request_tx,
             control_tx: Arc::new(control_tx),
             local_output: Some(output),
@@ -318,6 +322,9 @@ impl NetworkHandle {
     /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
+        if self.scope.offline() {
+            return Self::disconnected_in(self.scope.clone());
+        }
         self.register_sibling(super::register::REGISTER_ACK_TIMEOUT)
             .0
     }
@@ -351,7 +358,7 @@ impl NetworkHandle {
         // Failed registration keeps a live scope for a later retry.
         if self.client_id == 0 && !self.scope.live() {
             return (
-                Self::disconnected(),
+                Self::disconnected_in(self.scope.clone()),
                 Err(super::RegistrationError::Disconnected),
             );
         }
@@ -362,7 +369,7 @@ impl NetworkHandle {
                 (handle, Ok(()))
             } else {
                 (
-                    Self::disconnected(),
+                    Self::disconnected_in(self.scope.clone()),
                     Err(super::RegistrationError::Disconnected),
                 )
             };

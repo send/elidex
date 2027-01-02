@@ -65,6 +65,41 @@ fn foreign_interfaces_and_mixins_survive_collection() {
 }
 
 #[test]
+fn borrowed_details_accessors_require_html_details() {
+    with_page(|vm| {
+        let out = eval_str(
+            vm,
+            r"
+        var box = document.createElement('div');
+        box.innerHTML = '<details></details><svg><details></details></svg>';
+        var html = box.firstChild;
+        var svg = box.lastChild.firstChild;
+        if (!(svg instanceof SVGElement)) throw Error('Expected an SVG receiver');
+        var proto = Object.getPrototypeOf(html);
+        var openDesc = Object.getOwnPropertyDescriptor(proto, 'open');
+        var nameDesc = Object.getOwnPropertyDescriptor(proto, 'name');
+        function borrow(desc, receiver, value) {
+            try { desc.set.call(receiver, value); } catch (e) { return e.name; }
+            return 'ok';
+        }
+        function read(desc, receiver) {
+            try { return desc.get.call(receiver); } catch (e) { return e.name; }
+        }
+        [borrow(openDesc, html, true), read(openDesc, html),
+         borrow(nameDesc, html, 'group'), read(nameDesc, html),
+         borrow(openDesc, svg, true), read(openDesc, svg),
+         borrow(nameDesc, svg, 'group'), read(nameDesc, svg),
+         svg.hasAttribute('open'), svg.hasAttribute('name')].join('/');
+        ",
+        );
+        assert_eq!(
+            out,
+            "ok/true/ok/group/TypeError/TypeError/TypeError/TypeError/false/false"
+        );
+    });
+}
+
+#[test]
 fn svg_root_window_handlers_target_the_element() {
     with_page(|vm| {
         vm.eval(PAGE).unwrap();
@@ -235,5 +270,183 @@ fn animated_href_selects_attribute_after_conversion_and_notifies_observers() {
             ),
             "ok"
         );
+    });
+}
+
+#[test]
+fn html_getters_reject_svg_homonyms() {
+    with_page(|vm| {
+        let out = eval_str(
+            vm,
+            r"
+        var box = document.createElement('div');
+        var results = [];
+        for (var pair of [['dialog', 'open'], ['template', 'content'],
+                          ['datalist', 'options'], ['output', 'name'],
+                          ['progress', 'value'], ['meter', 'value'],
+                          ['area', 'alt'], ['base', 'target'], ['data', 'value'],
+                          ['button', 'type'], ['fieldset', 'disabled'], ['option', 'label'],
+                          ['input', 'disabled'], ['form', 'name'], ['optgroup', 'label'],
+                          ['label', 'htmlFor'], ['legend', 'form'], ['select', 'type'],
+                          ['textarea', 'disabled']]) {
+            var tag = pair[0];
+            var html = document.createElement(tag);
+            var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), pair[1]).get;
+            getter.call(html);
+            box.innerHTML = '<svg><' + tag + '></' + tag + '></svg>';
+            var foreign = box.firstChild.firstChild;
+            if (!(foreign instanceof SVGElement)) throw Error(tag);
+            try {
+                getter.call(foreign);
+                results.push(tag);
+            } catch (e) {
+                if (!(e instanceof TypeError)) throw e;
+            }
+        }
+        results.join(',');
+    ",
+        );
+        assert_eq!(out, "");
+    });
+}
+
+#[test]
+fn html_receivers_reject_svg_including_parser_breakout_names() {
+    use super::super::test_helpers::{setup_page, with_bound_vm};
+    use super::super::value::JsValue;
+    use elidex_ecs::{Attributes, Namespace};
+
+    // Construct these nodes directly: HTML parsing exits SVG at e.g. <table>.
+    const CASES: &[(&str, &str)] = &[
+        ("meta", "name"),
+        ("link", "rel"),
+        ("time", "dateTime"),
+        ("map", "name"),
+        ("iframe", "src"),
+        ("title", "text"),
+        ("li", "value"),
+        ("ol", "start"),
+        ("tr", "rowIndex"),
+        ("table", "rows"),
+        ("img", "alt"),
+        ("canvas", "width"),
+        ("q", "cite"),
+        ("blockquote", "cite"),
+        ("td", "cellIndex"),
+        ("th", "cellIndex"),
+        ("col", "span"),
+        ("colgroup", "span"),
+        ("thead", "rows"),
+        ("tbody", "rows"),
+        ("tfoot", "rows"),
+    ];
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            let owner = dom.node_document_for_new_nodes(doc);
+            let nodes: Vec<_> = CASES
+                .iter()
+                .map(|&(tag, _)| {
+                    let node =
+                        dom.create_element_ns(tag, Namespace::Svg, Attributes::default(), owner);
+                    assert_eq!(dom.namespace_of(node).uri(), Namespace::Svg.uri());
+                    node
+                })
+                .collect();
+            #[allow(unsafe_code)]
+            // SAFETY: with_bound_vm retains both inputs until unbind. Only VM
+            // access is used after this point.
+            unsafe {
+                setup_page(vm, session, dom, doc);
+            }
+            for (i, node) in nodes.into_iter().enumerate() {
+                let wrapper = vm.inner.create_element_wrapper(node);
+                vm.set_global(&format!("foreign{i}"), JsValue::Object(wrapper));
+            }
+        },
+        |vm| {
+            for (i, (tag, member)) in CASES.iter().enumerate() {
+                let result = eval_str(
+                    vm,
+                    &format!(
+                        r"
+                    (function() {{
+                        var html = document.createElement('{tag}');
+                        var get = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), '{member}').get;
+                        get.call(html);
+                        try {{ get.call(foreign{i}); }} catch (e) {{ return e.name; }}
+                        return 'accepted';
+                    }})()
+                "
+                    ),
+                );
+                assert_eq!(result, "TypeError", "{tag}.{member}");
+            }
+        },
+    );
+}
+
+#[test]
+fn select_add_rejects_svg_before_converting_position() {
+    with_page(|vm| {
+        let result = eval_str(
+            vm,
+            r"
+            var select = document.createElement('select');
+            var box = document.createElement('div');
+            var converted = false, rejected = 0;
+            for (var tag of ['option', 'optgroup']) {
+                box.innerHTML = '<svg><' + tag + '></' + tag + '></svg>';
+                var foreign = box.firstChild.firstChild;
+                if (!(foreign instanceof SVGElement)) throw Error(tag);
+                try {
+                    select.add(foreign, {valueOf: function() { converted = true; return 0; }});
+                } catch (e) {
+                    if (!(e instanceof TypeError)) throw e;
+                    rejected++;
+                }
+            }
+            [rejected, converted, select.childNodes.length].join('/');
+        ",
+        );
+        assert_eq!(result, "2/false/0");
+    });
+}
+
+#[test]
+fn shared_members_check_the_installing_interface_before_conversion() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        vm.eval(
+            r"
+          function reject(f, node, key) {
+            var converted = false;
+            try {
+              f.call(node, {toString(){ converted = true; return 'changed' }});
+            } catch(e) {
+              if (e instanceof TypeError && !converted) return;
+              throw e;
+            }
+            throw Error('accepted '+key);
+          }
+          function check(left,right,keys) {
+            for (var pair of [[left,right],[right,left]]) {
+              for (var key of keys) {
+                var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(pair[0]), key);
+                d.get.call(pair[0]);
+                reject(d.get,pair[1],key);
+                if(d.set) reject(d.set,pair[1],key);
+              }
+            }
+          }
+          var htmlA = document.createElement('a');
+          check(htmlA, a, ['origin','rel','relList','download','ping','referrerPolicy','href']);
+          check(htmlA, document.createElement('area'), ['origin','rel','href']);
+          check(a, sc, ['href']);
+          check(document.createElement('style'), st, ['media','type','sheet']);
+          check(document.createElement('script'), sc, ['type','crossOrigin']);
+          eq(a.tagName,'a'); eq(a.nodeName,'a'); eq(htmlA.tagName,'A');
+        ",
+        )
+        .unwrap();
     });
 }

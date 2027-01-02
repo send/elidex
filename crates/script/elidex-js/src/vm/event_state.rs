@@ -183,6 +183,8 @@ pub struct EventState {
     pub(crate) boundaries: Vec<elidex_script_session::event_dispatch::ClosedBoundary>,
     pub(crate) phase: elidex_plugin::EventPhase,
     pub(crate) trusted: bool,
+    /// DOM §2.2 *dispatch flag*.
+    pub(crate) dispatching: bool,
     pub(crate) timestamp: f64,
 }
 
@@ -191,6 +193,7 @@ impl EventState {
         Self {
             interface,
             trusted,
+            dispatching: false,
             timestamp,
             data: EventData::None,
             related: RelatedTarget::Absent,

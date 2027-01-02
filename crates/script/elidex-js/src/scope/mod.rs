@@ -266,12 +266,18 @@ impl ScopeAnalysis {
         binding_scope(&self.scopes, name, scope)
     }
 
-    /// Whether what `scope` declares is in the global environment: it is the
-    /// top of a script (ECMA-262 §16.1.7 GlobalDeclarationInstantiation).  Such
-    /// a binding is found by name when the code runs: it has no local slot, and
-    /// nothing captures it.
-    pub(crate) fn declares_globals(&self, scope: usize) -> bool {
-        self.scopes[scope].kind == ScopeKind::Global
+    /// Whether what `scope` declares is in an environment that is not part of a
+    /// frame: it is the top of a script, whose names are in the global
+    /// environment (ECMA-262 §16.1.7 GlobalDeclarationInstantiation), or of a
+    /// module, whose names are in the module environment (§16.2.1.7.3.1
+    /// InitializeEnvironment).  Such a binding has no local slot, and nothing
+    /// captures it: code finds it by name in the first case and by position in
+    /// the second.
+    pub(crate) fn is_environment_root(&self, scope: usize) -> bool {
+        matches!(
+            self.scopes[scope].kind,
+            ScopeKind::Global | ScopeKind::Module
+        )
     }
 
     /// Mark the bindings that the references of functions nested in the one
@@ -282,7 +288,7 @@ impl ScopeAnalysis {
                 continue;
             };
             if self.scope_to_func[found] != self.scope_to_func[from]
-                && !self.declares_globals(found)
+                && !self.is_environment_root(found)
             {
                 let scope = &mut self.scopes[found];
                 scope.bindings[scope.binding_index[&name]].captured = true;
@@ -292,6 +298,7 @@ impl ScopeAnalysis {
 
     /// For each scope with a part that the walk did not visit, mark every
     /// binding that part can see in other functions, as if it named them all.
+    /// The bindings of an environment root are not marked: nothing captures them.
     /// Returns how many scopes this looked at.
     ///
     /// This is temporary: the walk stops at `MAX_NESTING_DEPTH`, which a long
@@ -307,7 +314,7 @@ impl ScopeAnalysis {
             let mut current = self.scopes[root].parent;
             while let Some(idx) = current {
                 looked_at += 1;
-                if !done.insert(idx) {
+                if !done.insert(idx) || self.is_environment_root(idx) {
                     break;
                 }
                 let outer = &mut self.scopes[idx];
@@ -645,6 +652,16 @@ impl ScopeState {
             };
             if conflict {
                 self.duplicate_binding(prog, name, span);
+                return;
+            }
+            // A module makes one binding for a name that several `var`s
+            // declare (ECMA-262 §16.2.1.7.3.1 InitializeEnvironment step
+            // 21.a.i).  Its position in the list is the binding's address, so
+            // the list holds it once.
+            if kind == BindingKind::Var
+                && existing.kind == BindingKind::Var
+                && self.scopes[scope_idx].kind == ScopeKind::Module
+            {
                 return;
             }
         }

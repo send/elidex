@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use elidex_net::broker::NetworkHandle;
-use elidex_script_session::HostDriver;
+use elidex_script_session::{take_script_request, take_window_opens, HostDriver};
 
 use super::error_document_tests::click;
 use super::test_support::{
@@ -502,23 +502,27 @@ const FIRE: [Fire; 2] = [
 ];
 
 /// HTML §7.4.2.2 *navigate* step 10: a listener of either event starts no navigation,
-/// also none to a fragment.
+/// also none to a fragment. The same script starts one before the event.
 #[test]
 fn a_listener_of_either_event_starts_no_navigation() {
     for body in ["location.href = '/x';", "location.hash = 'y';"] {
         for (name, fire) in FIRE {
             let (mut state, _browser, _network) = listening(body);
+            let page = &mut state.pipeline;
+            eval(page, body);
+            let asked = take_script_request(&mut page.dom, page.document);
+            assert!(asked.is_some(), "{name}: {body}");
 
-            fire(&mut state.pipeline);
+            fire(page);
 
-            let queued = state.pipeline.runtime.take_pending_navigation();
-            assert!(queued.is_none(), "{name}: {body}");
+            let asked = take_script_request(&mut page.dom, page.document);
+            assert!(asked.is_none(), "{name}: {body}");
         }
     }
 }
 
 /// HTML §7.2.2.1 *window open steps* step 1: `window.open` returns null there, before
-/// it reads its URL.
+/// it reads its URL. Before the event, a call opens one.
 #[test]
 fn a_listener_of_either_event_opens_no_window() {
     let body = "try {
@@ -530,11 +534,15 @@ fn a_listener_of_either_event_opens_no_window() {
         }";
     for (name, fire) in FIRE {
         let (mut state, _browser, _network) = listening(body);
+        let page = &mut state.pipeline;
+        eval(page, "window.open('/p')");
+        let opens = take_window_opens(&mut page.dom, page.document);
+        assert_eq!(opens.len(), 1, "{name}");
 
-        fire(&mut state.pipeline);
+        fire(page);
 
-        let body = state.pipeline.dom.query_by_tag("body")[0];
-        let opened = state.pipeline.dom.get_attribute(body, "data-opened");
+        let body = page.dom.query_by_tag("body")[0];
+        let opened = page.dom.get_attribute(body, "data-opened");
         assert_eq!(
             opened
                 .as_ref()
@@ -542,14 +550,8 @@ fn a_listener_of_either_event_opens_no_window() {
             Some("null"),
             "{name}"
         );
-        assert!(
-            state
-                .pipeline
-                .runtime
-                .take_pending_window_opens()
-                .is_empty(),
-            "{name}"
-        );
+        let opens = take_window_opens(&mut page.dom, page.document);
+        assert!(opens.is_empty(), "{name}: {opens:?}");
     }
 }
 

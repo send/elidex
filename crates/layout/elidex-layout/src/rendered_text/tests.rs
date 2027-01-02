@@ -290,21 +290,23 @@ fn generated_before_and_after_are_never_authored_text() {
             let node = dom.create_text_ownerless_fixture(value);
             assert!(dom.append_child(root, node));
             if value != "authored" {
+                dom.mark_pseudo_element(
+                    node,
+                    root,
+                    if value == "before" {
+                        elidex_ecs::PseudoElementMarker::Before
+                    } else {
+                        elidex_ecs::PseudoElementMarker::After
+                    },
+                );
                 dom.world_mut()
-                    .insert(
+                    .insert_one(
                         node,
-                        (
-                            if value == "before" {
-                                elidex_ecs::PseudoElementMarker::Before
-                            } else {
-                                elidex_ecs::PseudoElementMarker::After
-                            },
-                            ComputedStyle {
-                                display,
-                                position,
-                                ..Default::default()
-                            },
-                        ),
+                        ComputedStyle {
+                            display,
+                            position,
+                            ..Default::default()
+                        },
                     )
                     .unwrap();
             }
@@ -445,14 +447,18 @@ fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
             }
             text(&mut dom, parent, "omitted");
             dom.screen_layout_pass(|_| ());
-            let stops = elidex_layout_block::limit::Stops::now();
-            assert_eq!(
-                rendered_text_items(&mut dom, child).unwrap(),
-                [Text("visible".into())]
-            );
-            assert!(stops.interrupted());
-            assert!(!stops.short_of_space());
-            assert!(dom.world().get::<&super::InlineText>(root).is_err());
+            let generation = dom.published_screen_generation().unwrap();
+            for _ in 0..2 {
+                let stops = elidex_layout_block::limit::Stops::now();
+                assert_eq!(
+                    rendered_text_items(&mut dom, child).unwrap(),
+                    [Text("visible".into())]
+                );
+                assert!(stops.interrupted());
+                assert!(!stops.short_of_space());
+                assert!(dom.world().get::<&super::InlineText>(root).is_err());
+                assert_eq!(dom.published_screen_generation(), Some(generation));
+            }
         })
         .unwrap()
         .join()

@@ -21,7 +21,7 @@
 use crate::vm::event_state::EventData;
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::phases::{run_phases, PhaseDriver};
-use elidex_script_session::event_dispatch::ListenerPlanEntry;
+use elidex_script_session::event_dispatch::{DispatchOutcome, ListenerPlanEntry};
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::VmInner;
@@ -158,8 +158,7 @@ impl PhaseDriver<ObjectId> for VmDriver<'_, '_, String> {
 
 /// Outcome of a `VmObject` dispatch.
 pub(super) struct VmDispatchOutcome {
-    /// `!default_prevented` (the `dispatchEvent` return value).
-    pub(super) not_prevented: bool,
+    pub(super) outcome: DispatchOutcome,
     /// Whether any listener threw an uncaught exception (W3C IDB
     /// §5.9/§5.10 step 8.2 aborts the transaction when true).
     pub(super) threw: bool,
@@ -169,13 +168,14 @@ pub(super) struct VmDispatchOutcome {
 /// `VmObject` arm of `EventTarget.prototype.dispatchEvent` + the UA-fire
 /// helpers.  Preconditions (caller-validated, mirroring
 /// [`super::event_target_dispatch::dispatch_script_event`]): `event_id`
-/// is an `ObjectKind::Event`, and `ctx.vm.dispatched_events` already has
-/// `event_id` inserted (the §2.9 step 1 dispatch flag + GC root).
+/// is an `ObjectKind::Event` whose dispatch flag is unset.
 pub(super) fn dispatch_vm_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_id: ObjectId,
-) -> Result<VmDispatchOutcome, VmError> {
+) -> VmDispatchOutcome {
+    let scope = ctx.vm.event_dispatch_scope(event_id);
+    let ctx = &mut NativeContext::new_call(scope.vm);
     let ObjectKind::Event {
         type_sid, bubbles, ..
     } = ctx.vm.get_object(event_id).kind
@@ -218,10 +218,10 @@ pub(super) fn dispatch_vm_event(
         bubbles,
     );
 
-    Ok(VmDispatchOutcome {
-        not_prevented: ctx.vm.finish_dispatch(event_id),
+    VmDispatchOutcome {
+        outcome: ctx.vm.finish_dispatch(event_id),
         threw,
-    })
+    }
 }
 
 /// The **single VmObject UA-fire seam** (WHATWG DOM §2.9): build a
@@ -235,7 +235,6 @@ pub(super) fn dispatch_vm_event(
 ///   allocates nothing (WHATWG fire-an-event is unobservable with no
 ///   listeners), returning the not-fired outcome.
 /// - **Build**: publish a trusted event with the selected interface.
-/// - **Dispatch**: keep it rooted until the shared VM walk returns.
 pub(super) fn fire_vm_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
@@ -249,26 +248,13 @@ pub(super) fn fire_vm_event(
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, init.bubbles) {
         return Ok(VmDispatchOutcome {
-            not_prevented: true,
+            outcome: DispatchOutcome::NotCanceled,
             threw: false,
         });
     }
 
     let event_id = ctx.vm.ua_event(type_sid, init, interface, payload);
-    dispatch_observed_event(ctx, target_id, event_id)
-}
-
-/// The caller has already checked for a listener before building the event.
-fn dispatch_observed_event(
-    ctx: &mut NativeContext<'_>,
-    target_id: ObjectId,
-    event_id: ObjectId,
-) -> Result<VmDispatchOutcome, VmError> {
-    ctx.vm.dispatched_events.insert(event_id);
-    let result = dispatch_vm_event(ctx, event_id, target_id);
-    ctx.vm.dispatched_events.remove(&event_id);
-
-    result
+    Ok(dispatch_vm_event(ctx, event_id, target_id))
 }
 
 /// UA-fire a `MessageEvent(type, {data, origin, lastEventId})` at a
@@ -280,7 +266,7 @@ fn dispatch_observed_event(
 /// `data` payload (`build_data` — e.g. the binary caller's Blob / ArrayBuffer
 /// — runs only past the gate), not the `ports` Array, not the event.
 /// `source` is `null` and `ports` a fresh empty Array (no MessagePort transfer
-/// on these surfaces).  Returns `Ok(true)` when the event was cancelled.
+/// on these surfaces).
 pub(super) fn fire_vm_message_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
@@ -288,13 +274,13 @@ pub(super) fn fire_vm_message_event(
     build_data: impl FnOnce(&mut NativeContext<'_>) -> JsValue,
     origin_sid: StringId,
     last_event_id: &str,
-) -> Result<bool, VmError> {
+) -> Result<DispatchOutcome, VmError> {
     // Lazy gate on the raw `event_type` (`&str`) up-front — MessageEvents are
     // non-bubbling, and no StringPool intern is needed to decide whether to
     // fire.  An unobserved target returns here having interned / allocated
-    // nothing; `dispatch_observed_event` then avoids a redundant second walk.
+    // nothing; `dispatch_vm_event` then avoids a redundant second walk.
     if !vm_path_has_listener(ctx.vm, target_id, event_type, false) {
-        return Ok(false);
+        return Ok(DispatchOutcome::NotCanceled);
     }
     // Past the gate: intern the server-controlled strings now (a leak only if
     // done before the gate — see the doc).
@@ -333,7 +319,7 @@ pub(super) fn fire_vm_message_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a `CloseEvent("close", {code, reason, wasClean})` at a `VmObject`
@@ -347,13 +333,13 @@ pub(super) fn fire_vm_close_event(
     code: u16,
     reason: &str,
     was_clean: bool,
-) -> Result<bool, VmError> {
+) -> Result<DispatchOutcome, VmError> {
     // `close` is a fixed (non-server-controlled) type, but `reason` is
     // server-controlled and permanently interned — gate up-front so an
     // unobserved close defers (and thus skips) the `reason` intern.
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, false) {
-        return Ok(false);
+        return Ok(DispatchOutcome::NotCanceled);
     }
     let reason_sid = ctx.vm.strings.intern(reason);
     let interface = crate::vm::event_state::EventInterface::Close;
@@ -368,7 +354,7 @@ pub(super) fn fire_vm_close_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a `ProgressEvent(type, {lengthComputable, loaded, total})` at a
@@ -384,10 +370,7 @@ pub(super) fn fire_vm_close_event(
 /// payload has no server-controlled string and no `Blob`/`ArrayBuffer` `data`,
 /// so there is nothing to *intern* past the gate (unlike those two helpers);
 /// the up-front gate keeps the lazy-alloc invariant uniform across every
-/// payload-bearing UA-fire helper.  Always returns `Ok(false)`: these events
-/// are non-cancelable (above), so default-prevention can't occur — the
-/// `Result<bool>` shape just mirrors the sibling helpers (the sole caller,
-/// `fire_fr_progress`, discards it).
+/// payload-bearing UA-fire helper.
 pub(super) fn fire_vm_progress_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
@@ -395,15 +378,15 @@ pub(super) fn fire_vm_progress_event(
     length_computable: bool,
     loaded: f64,
     total: f64,
-) -> Result<bool, VmError> {
+) -> Result<DispatchOutcome, VmError> {
     // Lazy gate up-front (ProgressEvents are non-bubbling) so an unobserved
     // `FileReader` skips building the event; the gate's
     // `get_utf8` type `String` is the only remaining transient.
-    // `dispatch_observed_event` then runs the single observer walk for
+    // `dispatch_vm_event` then runs the single observer walk for
     // confirmed-observed targets.
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, false) {
-        return Ok(false);
+        return Ok(DispatchOutcome::NotCanceled);
     }
     let interface = crate::vm::event_state::EventInterface::Progress;
     let payload = EventData::Progress(elidex_plugin::ProgressEventData {
@@ -417,20 +400,19 @@ pub(super) fn fire_vm_progress_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    dispatch_observed_event(ctx, target_id, event_id).map(|o| !o.not_prevented)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a plain `Event` of `type_sid` at a `VmObject` target — the
 /// no-payload wrapper over [`fire_vm_event`] (the `VmObject` sibling of
-/// [`super::event_target_dispatch::dispatch_simple_event`]).  Returns
-/// `Ok(true)` when the event was cancelled (default-prevented).
+/// [`super::event_target_dispatch::dispatch_simple_event`]).
 pub(super) fn dispatch_vm_simple_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
     type_sid: StringId,
     bubbles: bool,
     cancelable: bool,
-) -> Result<bool, VmError> {
+) -> Result<DispatchOutcome, VmError> {
     #[cfg(test)]
     crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::SimpleEventDispatch)?;
     let interface = crate::vm::event_state::EventInterface::Event;
@@ -440,5 +422,5 @@ pub(super) fn dispatch_vm_simple_event(
         composed: false,
     };
     fire_vm_event(ctx, target_id, type_sid, init, interface, EventData::None)
-        .map(|outcome| !outcome.not_prevented)
+        .map(|fired| fired.outcome)
 }

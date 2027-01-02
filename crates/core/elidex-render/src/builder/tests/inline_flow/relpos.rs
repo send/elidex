@@ -64,6 +64,9 @@ fn consumes_relpos_inline_subflow_with_gap() {
         InlineFlow::single(
             0,
             vec![InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -72,11 +75,13 @@ fn consumes_relpos_inline_subflow_with_gap() {
                         entity: root,
                         text: "a".to_string(),
                         inline_start: 0.0,
+                        baseline: run_ascent(),
                     },
                     InlineFlowRun::Text {
                         entity: root,
                         text: "c".to_string(),
                         inline_start: 40.0,
+                        baseline: run_ascent(),
                     },
                 ],
             }],
@@ -89,6 +94,9 @@ fn consumes_relpos_inline_subflow_with_gap() {
         InlineFlow::single(
             0,
             vec![InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -96,6 +104,7 @@ fn consumes_relpos_inline_subflow_with_gap() {
                     entity: span,
                     text: "b".to_string(),
                     inline_start: 24.0,
+                    baseline: run_ascent(),
                 }],
             }],
         ),
