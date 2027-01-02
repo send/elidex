@@ -85,7 +85,9 @@ pub(super) fn scroll_target(
     let container = screen.principal_fragment(port);
     if !BoxTree::containing_nodes(dom, entity).any(|node| node == port) {
         // A positioned descendant may skip the DOM scroller. Preserve the
-        // original border alignment until ancestor selection follows boxes.
+        // original border alignment here. Remove this branch when
+        // #11-scroll-into-view-viewport-effect-lost selects scroll ancestors
+        // along the containing box chain.
         // The legacy layout output was overwritten by the last column.
         let target = screen.box_fragments(entity).last()?.box_model.border_box();
         let outer = container.map(|b| b.border_box()).unwrap_or_default();
